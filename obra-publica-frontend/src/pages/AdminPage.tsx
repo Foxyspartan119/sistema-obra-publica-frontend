@@ -9,10 +9,7 @@ import {
   ChevronDown,
   ShieldAlert,
   CheckCircle2,
-  MailCheck,
   Loader2,
-  KeyRound,
-  X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useObra } from '../context/ObraContext';
@@ -20,6 +17,9 @@ import type { UserRole } from '../types/obra.types';
 import { AdminVinculacionTab } from '../components/admin/AdminVinculacionTab';
 import { AdminCatalogosTab } from '../components/admin/AdminCatalogosTab';
 import { AdminLogsTab } from '../components/admin/AdminLogsTab';
+import { AdminCorreosAutorizadosSection } from '../components/admin/AdminCorreosAutorizadosSection';
+import { AdminAuditPreviewCard } from '../components/admin/AdminAuditPreviewCard';
+import { ResetPasswordModal } from '../components/admin/ResetPasswordModal';
 import {
   CreateUserModal,
   type AdminUserItem,
@@ -91,10 +91,8 @@ function normalizeRole(raw?: string | null): UserRole {
   return 'RESIDENTE';
 }
 
-function mapBackendUsuario(
-  u: BackendUsuario,
-  roles: BackendRol[]
-): AdminUserItem {
+/** Traduce un usuario del backend junto con su rol del catálogo maestro al renglón de tabla. */
+function mapBackendUsuario(u: BackendUsuario, roles: BackendRol[]): AdminUserItem {
   const matchedRol =
     u.rol ?? roles.find((r) => r.id_rol_usuario === u.id_rol_usuario);
   const roleName = normalizeRole(matchedRol?.nombre);
@@ -112,18 +110,16 @@ function mapBackendUsuario(
   };
 }
 
+/**
+ * Panel principal del Administrador. Orquesta las 4 subsecciones:
+ * Gestión de Cuentas, Asignación de Obras, Catálogos Maestros y Logs de Auditoría.
+ */
 export const AdminPage: React.FC<AdminPageProps> = ({ activeSubSection }) => {
   const { user } = useAuth();
   const { obras, contratistas } = useObra();
   const { notifySuccess, notifyError } = useToast();
-  const [correoFieldError, setCorreoFieldError] = useState<string | null>(null);
-  const [resetPwdUser, setResetPwdUser] = useState<AdminUserItem | null>(null);
-  const [resetPwdValue, setResetPwdValue] = useState('');
-  const [resetPwdConfirm, setResetPwdConfirm] = useState('');
-  const [resetPwdFieldErrors, setResetPwdFieldErrors] = useState<Record<string, string>>({});
-  const [resetPwdError, setResetPwdError] = useState<string | null>(null);
-  const [resettingPassword, setResettingPassword] = useState(false);
 
+  // Permite cambiar de pestaña localmente (ej. desde accesos rápidos) sin romper la navegación del sidebar.
   const [tabOverride, setTabOverride] = useState<{
     fromSection?: string;
     tab: AdminTabId;
@@ -149,12 +145,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ activeSubSection }) => {
   const [page, setPage] = useState(1);
   const [createUserModalOpen, setCreateUserModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<AdminUserItem | null>(null);
-
-  // Diccionario de correos autorizados (RNF-SEG-06)
-  const [correoTipo, setCorreoTipo] = useState<'DOMINIO' | 'CORREO'>('DOMINIO');
-  const [correoValor, setCorreoValor] = useState('');
-  const [correoContratistaId, setCorreoContratistaId] = useState('');
-  const [savingCorreo, setSavingCorreo] = useState(false);
+  const [resetPwdUser, setResetPwdUser] = useState<AdminUserItem | null>(null);
 
   const pageSize = 10;
 
@@ -295,117 +286,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({ activeSubSection }) => {
           : 'No se pudo actualizar el rol del usuario.';
       setFeedbackError(msg);
       notifyError('Actualizar rol de usuario', msg);
-    }
-  };
-
-  const handleAddCorreoAutorizado = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setFeedbackError(null);
-    setFeedbackSuccess(null);
-    setCorreoFieldError(null);
-
-    const val = correoValor.trim().toLowerCase();
-    if (!val) {
-      setCorreoFieldError('Captura un dominio (ej. @obra.gob.mx) o correo autorizado.');
-      return;
-    }
-    if (correoTipo === 'CORREO' && !val.includes('@')) {
-      setCorreoFieldError('Captura un correo electrónico completo válido.');
-      return;
-    }
-
-    setSavingCorreo(true);
-    try {
-      await adminService.createCorreoAutorizado({
-        tipo_registro: correoTipo,
-        valor: correoTipo === 'DOMINIO' && !val.startsWith('@') ? `@${val}` : val,
-        id_contratista: correoContratistaId ? Number(correoContratistaId) : null,
-      });
-      setCorreoValor('');
-      setCorreoContratistaId('');
-      const msg = 'Entrada registrada en el diccionario de correos autorizados.';
-      setFeedbackSuccess(msg);
-      notifySuccess('Autorizar correo o dominio', msg);
-      const updatedList = await adminService.listCorreosAutorizados({ solo_activos: false });
-      setCorreosAutorizados(updatedList);
-    } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'No se pudo registrar el correo o dominio autorizado.';
-      setFeedbackError(msg);
-      notifyError('Autorizar correo o dominio', msg);
-    } finally {
-      setSavingCorreo(false);
-    }
-  };
-
-  const handleDesactivarCorreo = async (idCorreo: number) => {
-    setFeedbackError(null);
-    setFeedbackSuccess(null);
-    try {
-      await adminService.desactivarCorreoAutorizado(idCorreo);
-      const msg = 'Entrada del diccionario de correos desactivada lógicamente.';
-      setFeedbackSuccess(msg);
-      notifySuccess('Desactivar correo autorizado', msg);
-      const updatedList = await adminService.listCorreosAutorizados({ solo_activos: false });
-      setCorreosAutorizados(updatedList);
-    } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'No se pudo desactivar la entrada del diccionario de correos.';
-      setFeedbackError(msg);
-      notifyError('Desactivar correo autorizado', msg);
-    }
-  };
-
-  const openResetPasswordModal = (targetUser: AdminUserItem) => {
-    setOpenMenuUserId(null);
-    setResetPwdUser(targetUser);
-    setResetPwdValue('');
-    setResetPwdConfirm('');
-    setResetPwdFieldErrors({});
-    setResetPwdError(null);
-  };
-
-  const handleResetPassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!resetPwdUser) return;
-    setResetPwdError(null);
-
-    const errs: Record<string, string> = {};
-    if (resetPwdValue.length < 8) {
-      errs.password = 'La nueva contraseña debe tener al menos 8 caracteres.';
-    }
-    if (!resetPwdConfirm) {
-      errs.confirm = 'Confirma la nueva contraseña.';
-    } else if (resetPwdConfirm !== resetPwdValue) {
-      errs.confirm = 'Las contraseñas no coinciden.';
-    }
-    setResetPwdFieldErrors(errs);
-    if (Object.keys(errs).length > 0) return;
-
-    setResettingPassword(true);
-    try {
-      await adminService.updateUsuario(resetPwdUser.id, {
-        password: resetPwdValue,
-      });
-      const msg = `Contraseña restablecida correctamente para ${resetPwdUser.nombre}.`;
-      setFeedbackSuccess(msg);
-      notifySuccess('Restablecer contraseña', msg);
-      setResetPwdUser(null);
-      setResetPwdValue('');
-      setResetPwdConfirm('');
-    } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'No se pudo restablecer la contraseña del usuario.';
-      setResetPwdError(msg);
-      notifyError('Restablecer contraseña', msg);
-    } finally {
-      setResettingPassword(false);
     }
   };
 
@@ -555,9 +435,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ activeSubSection }) => {
 
           <div className="bg-surface rounded-xl border border-line overflow-hidden">
             <div className="px-5 py-4 flex items-center justify-between border-b border-line">
-              <h2 className="text-sm font-semibold text-fg">
-                Listado de usuarios
-              </h2>
+              <h2 className="text-sm font-semibold text-fg">Listado de usuarios</h2>
               <span className="text-xs text-fg-muted">
                 {filteredUsers.length} de {users.length} usuario(s)
               </span>
@@ -597,12 +475,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({ activeSubSection }) => {
                           className="hover:bg-subtle/60 transition-colors"
                         >
                           <td className="py-2.5 px-5">
-                            <div className="font-medium text-fg">
-                              {row.nombre}
-                            </div>
-                            <div className="text-[10px] text-fg-muted">
-                              {row.area}
-                            </div>
+                            <div className="font-medium text-fg">{row.nombre}</div>
+                            <div className="text-[10px] text-fg-muted">{row.area}</div>
                           </td>
 
                           <td className="py-2.5 px-4 text-fg-muted">
@@ -624,9 +498,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ activeSubSection }) => {
 
                           <td className="py-2.5 px-4">
                             {row.rol === 'ADMINISTRADOR' ? (
-                              <span className="font-semibold text-fg">
-                                Administrador
-                              </span>
+                              <span className="font-semibold text-fg">Administrador</span>
                             ) : (
                               <div className="relative inline-flex items-center w-40">
                                 <select
@@ -696,7 +568,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({ activeSubSection }) => {
 
                                 <button
                                   type="button"
-                                  onClick={() => openResetPasswordModal(row)}
+                                  onClick={() => {
+                                    setOpenMenuUserId(null);
+                                    setResetPwdUser(row);
+                                  }}
                                   className="w-full text-left px-3 py-1.5 text-fg hover:bg-subtle cursor-pointer font-medium"
                                 >
                                   Restablecer contraseña
@@ -758,188 +633,27 @@ export const AdminPage: React.FC<AdminPageProps> = ({ activeSubSection }) => {
             </div>
           </div>
 
-          {/* Diccionario de correos y dominios autorizados (RNF-SEG-06) */}
-          <div className="bg-surface rounded-xl border border-line p-5 space-y-4 text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <MailCheck className="w-4 h-4 text-accent" />
-                <div>
-                  <h2 className="text-sm font-semibold text-fg">
-                    Diccionario de correos y dominios autorizados
-                  </h2>
-                  <p className="text-[11px] text-fg-muted">
-                    Controla qué dominios institucionales o de contratistas pueden darse de alta en el sistema.
-                  </p>
-                </div>
-              </div>
-              <span className="px-2.5 py-1 rounded-md bg-info-bg text-accent text-[11px] font-semibold">
-                {correosAutorizados.length} registro(s)
-              </span>
-            </div>
+          <AdminCorreosAutorizadosSection
+            correosAutorizados={correosAutorizados}
+            contratistas={contratistas}
+            onCorreosUpdated={setCorreosAutorizados}
+            onFeedback={(type, msg) => {
+              if (type === 'success') {
+                setFeedbackError(null);
+                setFeedbackSuccess(msg);
+              } else {
+                setFeedbackSuccess(null);
+                setFeedbackError(msg);
+              }
+            }}
+          />
 
-            <form
-              onSubmit={(e) => void handleAddCorreoAutorizado(e)}
-              className="grid grid-cols-1 md:grid-cols-4 gap-3"
-            >
-              <select
-                value={correoTipo}
-                disabled={savingCorreo}
-                onChange={(e) => setCorreoTipo(e.target.value as 'DOMINIO' | 'CORREO')}
-                className="px-3 py-2 rounded-lg border border-line-strong bg-canvas cursor-pointer"
-              >
-                <option value="DOMINIO">Tipo: DOMINIO</option>
-                <option value="CORREO">Tipo: CORREO</option>
-              </select>
-
-              <div>
-                <input
-                  type="text"
-                  disabled={savingCorreo}
-                  value={correoValor}
-                  onChange={(e) => {
-                    setCorreoValor(e.target.value);
-                    setCorreoFieldError(null);
-                  }}
-                  placeholder={
-                    correoTipo === 'DOMINIO'
-                      ? 'Ej. @obra.gob.mx'
-                      : 'Ej. usuario@contratista.mx'
-                  }
-                  className="w-full px-3 py-2 rounded-lg border border-line-strong bg-canvas"
-                />
-                {correoFieldError && (
-                  <p className="text-[11px] text-danger-fg mt-1">{correoFieldError}</p>
-                )}
-              </div>
-
-              <select
-                value={correoContratistaId}
-                disabled={savingCorreo}
-                onChange={(e) => setCorreoContratistaId(e.target.value)}
-                className="px-3 py-2 rounded-lg border border-line-strong bg-canvas cursor-pointer"
-              >
-                <option value="">Alcance: Institucional interno</option>
-                {contratistas.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    Contratista: {c.razon_social}
-                  </option>
-                ))}
-              </select>
-
-              <button
-                type="submit"
-                disabled={savingCorreo}
-                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-brand hover:bg-brand-hover disabled:opacity-60 text-white font-semibold cursor-pointer"
-              >
-                {savingCorreo ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Plus className="w-3.5 h-3.5" />
-                )}
-                <span>Autorizar</span>
-              </button>
-            </form>
-
-            {correosAutorizados.length === 0 ? (
-              <div className="p-4 text-center text-fg-muted border border-line rounded-lg">
-                No hay correos o dominios registrados en el diccionario.
-              </div>
-            ) : (
-              <div className="border border-line rounded-lg divide-y divide-line">
-                {correosAutorizados.map((item) => {
-                  const ctr = item.id_contratista
-                    ? contratistas.find((c) => c.id === String(item.id_contratista))
-                    : null;
-                  return (
-                    <div
-                      key={item.id_correo_autorizado}
-                      className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-3"
-                    >
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="px-2 py-0.5 rounded bg-subtle font-mono text-[10px] font-semibold text-fg-soft">
-                          {item.tipo_registro}
-                        </span>
-                        <span className="font-mono font-semibold text-fg">{item.valor}</span>
-                        <span className="text-[11px] text-fg-muted">
-                          · {ctr ? ctr.razon_social : 'Institucional interno'}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-2.5">
-                        <StatusBadge status={item.activo ? 'ACTIVO' : 'SUSPENDIDO'} />
-                        {item.activo && (
-                          <button
-                            type="button"
-                            onClick={() => void handleDesactivarCorreo(item.id_correo_autorizado)}
-                            className="px-2.5 py-1 rounded-lg border border-line-strong hover:border-danger-line hover:text-danger-fg text-[11px] font-medium cursor-pointer"
-                          >
-                            Desactivar
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* Vista previa de auditoría real (últimos 5 registros) */}
-          <div className="bg-surface rounded-xl border border-line p-5 space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-fg">
-                Vista previa de trazabilidad / logs
-              </h3>
-              <button
-                type="button"
-                onClick={() => setActiveTab('logs')}
-                className="px-2.5 py-1 rounded-md bg-info-bg text-accent text-[11px] font-semibold hover:underline cursor-pointer"
-              >
-                Ver bitácora completa
-              </button>
-            </div>
-
-            {auditPreview.length === 0 ? (
-              <p className="text-xs text-fg-muted py-2">
-                Aún no hay eventos de auditoría registrados.
-              </p>
-            ) : (
-              <div className="divide-y divide-line text-xs">
-                {auditPreview.map((entry) => {
-                  const actor = usersById[entry.id_usuario];
-                  return (
-                    <div
-                      key={entry.id_log}
-                      className="py-2.5 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4"
-                    >
-                      <span className="w-44 font-mono text-[11px] text-fg-muted shrink-0">
-                        {entry.fecha_inicio.replace('T', ' ').slice(0, 19)} UTC
-                      </span>
-                      <span className="w-44 font-medium text-fg shrink-0 truncate">
-                        {actor ? actor.nombre : `Usuario #${entry.id_usuario}`}
-                      </span>
-                      <span className="min-w-28 font-mono text-[11px] text-accent shrink-0">
-                        {entry.accion_nombre || `ACCIÓN #${entry.id_accion}`}
-                      </span>
-                      <span className="flex-1 text-fg-muted font-mono text-[11px] truncate">
-                        IP: {entry.ip_origen ?? '—'}
-                        {entry.id_obra
-                          ? ` · ${obrasById[entry.id_obra] ?? 'Obra registrada'}`
-                          : ' · GLOBAL'}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            <div className="pt-1 flex items-center gap-1.5 text-[11px] text-fg-muted">
-              <Info className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                Esta vista muestra los registros inmutables más recientes de la bitácora de auditoría institucional.
-              </span>
-            </div>
-          </div>
+          <AdminAuditPreviewCard
+            auditPreview={auditPreview}
+            usersById={usersById}
+            obrasById={obrasById}
+            onViewAllLogs={() => setActiveTab('logs')}
+          />
         </>
       )}
 
@@ -966,114 +680,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({ activeSubSection }) => {
         }}
       />
 
-      {resetPwdUser && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
-          onClick={() => !resettingPassword && setResetPwdUser(null)}
-        >
-          <form
-            onSubmit={(e) => void handleResetPassword(e)}
-            onClick={(e) => e.stopPropagation()}
-            className="bg-surface border border-line rounded-xl max-w-md w-full p-5 shadow-xl space-y-3.5 text-xs"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <KeyRound className="w-4 h-4 text-accent shrink-0" />
-                <div>
-                  <h3 className="text-sm font-semibold text-fg">Restablecer contraseña</h3>
-                  <p className="text-[11px] text-fg-muted">
-                    {resetPwdUser.nombre} · {resetPwdUser.correo}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={resettingPassword}
-                onClick={() => setResetPwdUser(null)}
-                aria-label="Cerrar"
-                className="text-fg-muted hover:text-fg cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-medium text-fg-soft mb-1">
-                Nueva contraseña (mín. 8 caracteres) *
-              </label>
-              <input
-                type="password"
-                autoComplete="new-password"
-                disabled={resettingPassword}
-                value={resetPwdValue}
-                onChange={(e) => {
-                  setResetPwdValue(e.target.value);
-                  setResetPwdFieldErrors((p) => ({ ...p, password: '' }));
-                }}
-                placeholder="Ingresa la nueva contraseña"
-                className="w-full px-3 py-2 rounded-lg border border-line-strong bg-canvas"
-              />
-              {resetPwdFieldErrors.password && (
-                <p className="text-[11px] text-danger-fg mt-1">{resetPwdFieldErrors.password}</p>
-              )}
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-medium text-fg-soft mb-1">
-                Confirmar nueva contraseña *
-              </label>
-              <input
-                type="password"
-                autoComplete="new-password"
-                disabled={resettingPassword}
-                value={resetPwdConfirm}
-                onChange={(e) => {
-                  setResetPwdConfirm(e.target.value);
-                  setResetPwdFieldErrors((p) => ({ ...p, confirm: '' }));
-                }}
-                placeholder="Repite la nueva contraseña"
-                className="w-full px-3 py-2 rounded-lg border border-line-strong bg-canvas"
-              />
-              {resetPwdFieldErrors.confirm && (
-                <p className="text-[11px] text-danger-fg mt-1">{resetPwdFieldErrors.confirm}</p>
-              )}
-            </div>
-
-            {resetPwdError && (
-              <div
-                role="alert"
-                className="flex items-start gap-2 p-2.5 rounded-lg bg-danger-bg border border-danger-line text-danger-fg"
-              >
-                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{resetPwdError}</span>
-              </div>
-            )}
-
-            <div className="flex justify-end gap-2 pt-2 border-t border-line">
-              <button
-                type="button"
-                disabled={resettingPassword}
-                onClick={() => setResetPwdUser(null)}
-                className="px-3 py-1.5 rounded-lg border border-line-strong font-medium cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                disabled={resettingPassword}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-brand hover:bg-brand-hover disabled:opacity-60 text-white font-semibold cursor-pointer"
-              >
-                {resettingPassword && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>
-                  {resettingPassword ? 'Guardando...' : 'Actualizar contraseña'}
-                </span>
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+      <ResetPasswordModal
+        user={resetPwdUser}
+        onClose={() => setResetPwdUser(null)}
+        onSuccess={(msg) => {
+          setFeedbackError(null);
+          setFeedbackSuccess(msg);
+        }}
+      />
     </div>
   );
 };

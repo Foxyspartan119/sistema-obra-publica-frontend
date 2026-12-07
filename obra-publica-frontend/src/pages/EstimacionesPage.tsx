@@ -1,36 +1,26 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Plus,
-  ShieldAlert,
+  AlertTriangle,
+  Calculator,
   CheckCircle2,
   Clock,
-  FileUp,
-  RotateCcw,
-  ShieldCheck,
-  XCircle,
-  Eye,
-  Calculator,
-  X,
-  Search,
-  Trash2,
-  FileSpreadsheet,
-  Send,
-  Pencil,
-  Banknote,
-  AlertTriangle,
   Loader2,
+  Plus,
   RefreshCw,
-  Receipt,
-  Download,
-  FolderOpen,
+  ShieldAlert,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useObra } from '../context/ObraContext';
 import { exportarEstimacionExcel } from '../utils/excelExport';
-import { StatusBadge, type BadgeVariant } from '../components/common/StatusBadge';
-import { FileDropzone } from '../components/common/FileDropzone';
 import { SatFirmaModal, type SatFirmaPayload } from '../components/common/SatFirmaModal';
 import { EstimacionDetalleModal } from '../components/obra/EstimacionDetalleModal';
+import { EstimacionCard } from '../components/obra/estimaciones/EstimacionCard';
+import {
+  EstimacionEditorModal,
+  type EstimacionDetalleSeed,
+} from '../components/obra/estimaciones/EstimacionEditorModal';
+import { EstimacionCfdiModal } from '../components/obra/estimaciones/EstimacionCfdiModal';
+import { EstimacionPagoModal } from '../components/obra/estimaciones/EstimacionPagoModal';
 import { useToast } from '../components/common/ToastProvider';
 import {
   estimacionesService,
@@ -38,88 +28,9 @@ import {
   type BackendEstimacion,
   type BackendFacturacionEstimacion,
 } from '../services/estimaciones.service';
-import {
-  obrasService,
-  type BackendConceptoObra,
-} from '../services/obras.service';
-import {
-  adminService,
-  type BackendTipoEstimacion,
-} from '../services/admin.service';
-
-const TASA_IVA = 0.16;
-const TASA_RETENCION_SFP = 0.005; // 0.5% vigilancia SFP (empatado con backend)
-const DEFAULT_AMORTIZACION_PCT = 10;
-
-const formatMXN = (n: number | string | null | undefined) =>
-  new Intl.NumberFormat('es-MX', {
-    style: 'currency',
-    currency: 'MXN',
-    maximumFractionDigits: 2,
-  }).format(Number(n ?? 0));
-
-function formatDateTime(iso?: string | null): string {
-  if (!iso) return '—';
-  const trimmed = iso.trim();
-
-  // Fecha pura (YYYY-MM-DD) o medianoche (00:00:00): evitar desfase de zona horaria (-06:00 -> día anterior 6:00 p.m.)
-  const dateOnlyOrMidnight =
-    /^(\d{4})-(\d{2})-(\d{2})(?:[T ]00:00(?::00(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/i.exec(
-      trimmed
-    );
-  if (dateOnlyOrMidnight) {
-    const [, y, m, d] = dateOnlyOrMidnight;
-    const localDate = new Date(Number(y), Number(m) - 1, Number(d));
-    if (!Number.isNaN(localDate.getTime())) {
-      return localDate.toLocaleDateString('es-MX', {
-        year: 'numeric',
-        month: 'short',
-        day: '2-digit',
-      });
-    }
-  }
-
-  // Fecha y hora sin zona horaria explícita: interpretar como hora local
-  const naiveDateTime = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?/.exec(trimmed);
-  const hasExplicitTz = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed);
-  const d =
-    naiveDateTime && !hasExplicitTz
-      ? new Date(
-          Number(naiveDateTime[1]),
-          Number(naiveDateTime[2]) - 1,
-          Number(naiveDateTime[3]),
-          Number(naiveDateTime[4]),
-          Number(naiveDateTime[5]),
-          Number(naiveDateTime[6] ?? 0)
-        )
-      : new Date(trimmed);
-
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString('es-MX', {
-    year: 'numeric',
-    month: 'short',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
-function blockNegativeKey(e: React.KeyboardEvent<HTMLInputElement>) {
-  if (e.key === '-' || e.key === '+' || e.key === 'e' || e.key === 'E') {
-    e.preventDefault();
-  }
-}
-
-function triggerBlobDownload(blob: Blob, fileName: string): void {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = fileName;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
-}
+import { obrasService, type BackendConceptoObra } from '../services/obras.service';
+import { adminService, type BackendTipoEstimacion } from '../services/admin.service';
+import { formatMXN, triggerBlobDownload } from '../utils/formatters';
 
 type FirmaActionIntent =
   | { kind: 'DICTAMINAR'; est: BackendEstimacion; decision: 'APROBADA' | 'RECHAZADA' }
@@ -129,6 +40,11 @@ interface EstimacionesPageProps {
   onNavigateSection?: (section: string) => void;
 }
 
+/**
+ * Módulo de Estimaciones y Control de Pagos.
+ * Orquesta el ciclo financiero completo (BORRADOR → EN_REVISION → APROBADA/RECHAZADA →
+ * AUTORIZADA_PAGO → CFDI → LIQUIDADA), alertas de 15 días, exportación a Excel y firmas SAT.
+ */
 export const EstimacionesPage: React.FC<EstimacionesPageProps> = ({
   onNavigateSection,
 }) => {
@@ -165,45 +81,21 @@ export const EstimacionesPage: React.FC<EstimacionesPageProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  // Modales
+  // Estado de modales activos
   const [detailTargetId, setDetailTargetId] = useState<number | null>(null);
   const [firmaIntent, setFirmaIntent] = useState<FirmaActionIntent | null>(null);
-
-  // Modal Crear / Corregir Borrador o Rechazada (RF-SUPT-03 / RF-SUPT-07 / RNF-USA-01)
   const [showEditorModal, setShowEditorModal] = useState(false);
   const [editingEst, setEditingEst] = useState<BackendEstimacion | null>(null);
-  const [savingEditor, setSavingEditor] = useState(false);
-  const [editorForm, setEditorForm] = useState({
-    id_tipo_estimacion: '',
-    periodo_inicio: '',
-    periodo_fin: '',
-    retencion_atraso: '0',
-  });
-  const [amortizacionManual, setAmortizacionManual] = useState<string | null>(null);
-  const [conceptSearch, setConceptSearch] = useState('');
-  const [selectedConceptIds, setSelectedConceptIds] = useState<number[]>([]);
-  const [cantidadesDraft, setCantidadesDraft] = useState<Record<number, string>>({});
-  const [editorFieldErrors, setEditorFieldErrors] = useState<Record<string, string>>({});
-
-  // Modal Facturación CFDI (.pdf + .xml + UUID + monto) (RF-SUPT-05)
+  const [editingInitialDetalles, setEditingInitialDetalles] = useState<EstimacionDetalleSeed[]>(
+    []
+  );
   const [cfdiTarget, setCfdiTarget] = useState<BackendEstimacion | null>(null);
-  const [cfdiUuid, setCfdiUuid] = useState('');
-  const [cfdiMonto, setCfdiMonto] = useState('');
-  const [cfdiPdfFiles, setCfdiPdfFiles] = useState<File[]>([]);
-  const [cfdiXmlFiles, setCfdiXmlFiles] = useState<File[]>([]);
-  const [uploadingCfdi, setUploadingCfdi] = useState(false);
-  const [cfdiError, setCfdiError] = useState<string | null>(null);
-  const [cfdiFieldErrors, setCfdiFieldErrors] = useState<Record<string, string>>({});
+  const [pagoTarget, setPagoTarget] = useState<{
+    est: BackendEstimacion;
+    defaultMonto: number | string;
+  } | null>(null);
 
-  // Modal Registro Manual de Pago (RF-RES-06)
-  const [pagoTarget, setPagoTarget] = useState<BackendEstimacion | null>(null);
-  const [pagoFecha, setPagoFecha] = useState(() => new Date().toISOString().slice(0, 10));
-  const [pagoMonto, setPagoMonto] = useState('');
-  const [pagoReferencia, setPagoReferencia] = useState('');
-  const [savingPago, setSavingPago] = useState(false);
-  const [pagoError, setPagoError] = useState<string | null>(null);
-  const [pagoFieldErrors, setPagoFieldErrors] = useState<Record<string, string>>({});
-
+  /** Consulta los comprobantes CFDI únicamente para estimaciones autorizadas o liquidadas. */
   const fetchFacturasParaAutorizadas = useCallback(async (list: BackendEstimacion[]) => {
     const candidates = list.filter(
       (e) =>
@@ -233,6 +125,7 @@ export const EstimacionesPage: React.FC<EstimacionesPageProps> = ({
     setFacturasByEstId(map);
   }, []);
 
+  /** Recarga en paralelo estimaciones, tipos, conceptos, alertas de plazo y facturas CFDI. */
   const loadEstimacionesData = useCallback(async () => {
     if (!idObraNum) {
       setEstimaciones([]);
@@ -342,104 +235,22 @@ export const EstimacionesPage: React.FC<EstimacionesPageProps> = ({
     return map;
   }, [tiposEstimacion]);
 
-  const conceptosById = useMemo(() => {
-    const map: Record<number, BackendConceptoObra> = {};
-    for (const c of conceptosObra) map[c.id_obra_concepto] = c;
-    return map;
-  }, [conceptosObra]);
-
-  // Siguiente consecutivo independiente por tipo de estimación (1..n)
-  const siguienteNumeroParaTipo = useMemo(() => {
-    const selectedTipoNum = Number(editorForm.id_tipo_estimacion);
-    if (!Number.isInteger(selectedTipoNum) || selectedTipoNum <= 0) return 1;
-    const sameType = estimaciones.filter((e) => e.id_tipo_estimacion === selectedTipoNum);
-    return Math.max(0, ...sameType.map((e) => e.numero_estimacion)) + 1;
-  }, [estimaciones, editorForm.id_tipo_estimacion]);
-
-  // Cálculo financiero en vivo del modal de creación/edición
-  const editorPreview = useMemo(() => {
-    let importeBruto = 0;
-    for (const idConc of selectedConceptIds) {
-      const c = conceptosById[idConc];
-      const qty = Math.max(0, Number(cantidadesDraft[idConc] ?? 0) || 0);
-      if (c && qty > 0) {
-        importeBruto += qty * Number(c.precio_unitario ?? 0);
-      }
-    }
-
-    const defaultPct =
-      selectedContrato?.anticipos_por_ejercicio?.[0]?.porcentaje_amortizacion ??
-      DEFAULT_AMORTIZACION_PCT;
-    const amortSugerida = Number(((importeBruto * defaultPct) / 100).toFixed(2));
-    const amortActiva =
-      amortizacionManual !== null
-        ? Math.max(0, Number(amortizacionManual) || 0)
-        : amortSugerida;
-    const retAtraso = Math.max(0, Number(editorForm.retencion_atraso) || 0);
-    const subtotal = Math.max(0, importeBruto - amortActiva);
-    const iva = Number((subtotal * TASA_IVA).toFixed(2));
-    const retSfp = Number((importeBruto * TASA_RETENCION_SFP).toFixed(2));
-    const montoNeto = Math.max(
-      0,
-      Number((subtotal + iva - retAtraso - retSfp).toFixed(2))
-    );
-
-    return {
-      importeBruto,
-      defaultPct,
-      amortSugerida,
-      amortActiva,
-      subtotal,
-      iva,
-      retAtraso,
-      retSfp,
-      montoNeto,
-    };
-  }, [
-    selectedConceptIds,
-    conceptosById,
-    cantidadesDraft,
-    selectedContrato,
-    amortizacionManual,
-    editorForm.retencion_atraso,
-  ]);
-
-  const filteredConceptosCatalog = useMemo(() => {
-    const q = conceptSearch.trim().toLowerCase();
-    if (!q) return conceptosObra;
-    return conceptosObra.filter(
-      (c) =>
-        c.clave_concepto.toLowerCase().includes(q) ||
-        c.descripcion.toLowerCase().includes(q) ||
-        c.partida.toLowerCase().includes(q)
-    );
-  }, [conceptosObra, conceptSearch]);
+  const defaultEditorTipoId =
+    tipoFilterId !== 'TODOS'
+      ? String(tipoFilterId)
+      : tiposEstimacion[0]
+      ? String(tiposEstimacion[0].id_tipo_estimacion)
+      : '';
 
   const openCreateBorradorModal = () => {
     setErrorMsg(null);
     setSuccessMsg(null);
     setEditingEst(null);
-    const today = new Date().toISOString().slice(0, 10);
-    const defaultTipo =
-      tipoFilterId !== 'TODOS'
-        ? String(tipoFilterId)
-        : tiposEstimacion[0]
-        ? String(tiposEstimacion[0].id_tipo_estimacion)
-        : '';
-
-    setEditorForm({
-      id_tipo_estimacion: defaultTipo,
-      periodo_inicio: today,
-      periodo_fin: today,
-      retencion_atraso: '0',
-    });
-    setAmortizacionManual(null);
-    setConceptSearch('');
-    setSelectedConceptIds([]);
-    setCantidadesDraft({});
+    setEditingInitialDetalles([]);
     setShowEditorModal(true);
   };
 
+  /** Carga los conceptos actuales de la estimación antes de abrir el modal de edición/subsanación. */
   const openEditOrSubsanarModal = async (est: BackendEstimacion) => {
     setErrorMsg(null);
     setSuccessMsg(null);
@@ -447,21 +258,7 @@ export const EstimacionesPage: React.FC<EstimacionesPageProps> = ({
     try {
       const detalle = await estimacionesService.getDetalle(est.id_estimacion);
       setEditingEst(est);
-      setEditorForm({
-        id_tipo_estimacion: String(est.id_tipo_estimacion),
-        periodo_inicio: est.periodo_inicio,
-        periodo_fin: est.periodo_fin,
-        retencion_atraso: String(est.retencion_atraso ?? 0),
-      });
-      setAmortizacionManual(String(est.monto_amortizacion ?? 0));
-      setConceptSearch('');
-      const ids = detalle.detalles.map((d) => d.id_obra_concepto);
-      const qtyMap: Record<number, string> = {};
-      for (const d of detalle.detalles) {
-        qtyMap[d.id_obra_concepto] = String(d.cantidad_estimada);
-      }
-      setSelectedConceptIds(ids);
-      setCantidadesDraft(qtyMap);
+      setEditingInitialDetalles(detalle.detalles);
       setShowEditorModal(true);
     } catch (err) {
       setErrorMsg(
@@ -471,99 +268,6 @@ export const EstimacionesPage: React.FC<EstimacionesPageProps> = ({
       );
     } finally {
       setBusyEstId(null);
-    }
-  };
-
-  const toggleConceptSelection = (idConcepto: number) => {
-    setSelectedConceptIds((prev) =>
-      prev.includes(idConcepto)
-        ? prev.filter((id) => id !== idConcepto)
-        : [...prev, idConcepto]
-    );
-  };
-
-  const handleSaveEditor = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-    setSuccessMsg(null);
-
-    if (!idObraNum) {
-      setErrorMsg('Selecciona una obra válida antes de guardar una estimación.');
-      return;
-    }
-
-    const detallesPayload = selectedConceptIds
-      .map((idConc) => ({
-        id_obra_concepto: idConc,
-        cantidad_estimada: Number(cantidadesDraft[idConc] ?? 0),
-      }))
-      .filter((d) => !Number.isNaN(d.cantidad_estimada) && d.cantidad_estimada > 0);
-
-    const errs: Record<string, string> = {};
-    if (!editingEst && !editorForm.id_tipo_estimacion) {
-      errs.id_tipo_estimacion = 'Selecciona el tipo de estimación.';
-    }
-    if (!editorForm.periodo_inicio) {
-      errs.periodo_inicio = 'Captura la fecha de inicio.';
-    }
-    if (!editorForm.periodo_fin) {
-      errs.periodo_fin = 'Captura la fecha de fin.';
-    } else if (editorForm.periodo_inicio && editorForm.periodo_fin < editorForm.periodo_inicio) {
-      errs.periodo_fin = 'La fecha de fin no puede ser anterior al inicio.';
-    }
-    const retAtrasoNum = Number(editorForm.retencion_atraso || 0);
-    if (Number.isNaN(retAtrasoNum) || retAtrasoNum < 0) {
-      errs.retencion_atraso = 'La retención por atraso debe ser mayor o igual a $0.00.';
-    }
-    if (detallesPayload.length === 0) {
-      errs.conceptos =
-        'Selecciona al menos un concepto y captura una cantidad mayor a 0 en "De esta estimación".';
-    }
-    setEditorFieldErrors(errs);
-    if (Object.keys(errs).length > 0) return;
-
-    setSavingEditor(true);
-    const opName = editingEst ? 'Corregir estimación' : 'Crear borrador de estimación';
-    try {
-      if (editingEst) {
-        await estimacionesService.corregirEstimacion(editingEst.id_estimacion, {
-          periodo_inicio: editorForm.periodo_inicio,
-          periodo_fin: editorForm.periodo_fin,
-          monto_amortizacion: editorPreview.amortActiva,
-          retencion_atraso: editorPreview.retAtraso,
-          detalles: detallesPayload,
-        });
-        const msg = `Estimación #${editingEst.numero_estimacion} actualizada correctamente (lista para envío a revisión).`;
-        setSuccessMsg(msg);
-        notifySuccess(opName, msg);
-      } else {
-        const created = await estimacionesService.createBorrador({
-          id_obra: idObraNum,
-          id_tipo_estimacion: Number(editorForm.id_tipo_estimacion),
-          numero_estimacion: siguienteNumeroParaTipo,
-          periodo_inicio: editorForm.periodo_inicio,
-          periodo_fin: editorForm.periodo_fin,
-          monto_amortizacion: editorPreview.amortActiva,
-          retencion_atraso: editorPreview.retAtraso,
-          detalles: detallesPayload,
-        });
-        const msg = `Borrador de Estimación #${created.numero_estimacion} guardado correctamente.`;
-        setSuccessMsg(msg);
-        notifySuccess(opName, msg);
-      }
-
-      setShowEditorModal(false);
-      setEditingEst(null);
-      await loadEstimacionesData();
-    } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'No se pudo guardar la estimación en el servidor.';
-      setErrorMsg(msg);
-      notifyError(opName, msg);
-    } finally {
-      setSavingEditor(false);
     }
   };
 
@@ -608,6 +312,7 @@ export const EstimacionesPage: React.FC<EstimacionesPageProps> = ({
     }
   };
 
+  /** Ejecuta el dictamen de Supervisión (APROBADA/RECHAZADA) o la autorización de pago del Residente. */
   const handleConfirmSatFirma = async (payload: SatFirmaPayload) => {
     if (!firmaIntent) return;
 
@@ -649,104 +354,6 @@ export const EstimacionesPage: React.FC<EstimacionesPageProps> = ({
 
     setFirmaIntent(null);
     await loadEstimacionesData();
-  };
-
-  const handleUploadCfdi = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!cfdiTarget) return;
-    setCfdiError(null);
-
-    const monto = Number(cfdiMonto);
-    const errs: Record<string, string> = {};
-    if (!cfdiUuid.trim()) {
-      errs.cfdiUuid = 'Captura el Folio Fiscal UUID del comprobante CFDI.';
-    }
-    if (!cfdiMonto || Number.isNaN(monto) || monto <= 0) {
-      errs.cfdiMonto = 'El monto de la factura debe ser mayor a $0 MXN.';
-    }
-    if (cfdiPdfFiles.length === 0) {
-      errs.cfdiPdf = 'Adjunta el archivo PDF del CFDI.';
-    }
-    if (cfdiXmlFiles.length === 0) {
-      errs.cfdiXml = 'Adjunta el archivo XML timbrado del CFDI.';
-    }
-    setCfdiFieldErrors(errs);
-    if (Object.keys(errs).length > 0) return;
-
-    setUploadingCfdi(true);
-    try {
-      await estimacionesService.uploadFacturacionCfdi({
-        idEstimacion: cfdiTarget.id_estimacion,
-        folioFiscalUuid: cfdiUuid.trim(),
-        montoFactura: monto,
-        archivoPdf: cfdiPdfFiles[0],
-        archivoXml: cfdiXmlFiles[0],
-      });
-      const msg = `Factura CFDI (${cfdiUuid.trim()}) registrada para Estimación #${cfdiTarget.numero_estimacion}. Ya puede registrarse el pago manual.`;
-      setSuccessMsg(msg);
-      notifySuccess('Carga de factura CFDI', msg);
-      setCfdiTarget(null);
-      setCfdiUuid('');
-      setCfdiMonto('');
-      setCfdiPdfFiles([]);
-      setCfdiXmlFiles([]);
-      await loadEstimacionesData();
-    } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'No se pudo cargar el comprobante fiscal CFDI en el servidor.';
-      setCfdiError(msg);
-      notifyError('Carga de factura CFDI', msg);
-    } finally {
-      setUploadingCfdi(false);
-    }
-  };
-
-  const handleRegistrarPago = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!pagoTarget) return;
-    setPagoError(null);
-
-    const monto = Number(pagoMonto);
-    const errs: Record<string, string> = {};
-    if (!pagoFecha) {
-      errs.pagoFecha = 'Selecciona la fecha de pago.';
-    }
-    if (!pagoMonto || Number.isNaN(monto) || monto <= 0) {
-      errs.pagoMonto = 'El monto pagado debe ser mayor a $0 MXN.';
-    }
-    if (!pagoReferencia.trim()) {
-      errs.pagoReferencia = 'Captura la referencia bancaria o folio de transferencia.';
-    }
-    setPagoFieldErrors(errs);
-    if (Object.keys(errs).length > 0) return;
-
-    setSavingPago(true);
-    try {
-      await estimacionesService.registrarPago({
-        id_estimacion: pagoTarget.id_estimacion,
-        folio_estimacion: pagoReferencia.trim(),
-        monto_pagado: monto,
-        fecha_pago: pagoFecha,
-      });
-      const msg = `Pago manual registrado (${pagoReferencia.trim()}). La Estimación #${pagoTarget.numero_estimacion} pasó a LIQUIDADA.`;
-      setSuccessMsg(msg);
-      notifySuccess('Registrar pago manual', msg);
-      setPagoTarget(null);
-      setPagoReferencia('');
-      setPagoMonto('');
-      await loadEstimacionesData();
-    } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'No se pudo registrar el pago manual en el servidor.';
-      setPagoError(msg);
-      notifyError('Registrar pago manual', msg);
-    } finally {
-      setSavingPago(false);
-    }
   };
 
   const handleExportExcel = async (est: BackendEstimacion) => {
@@ -799,6 +406,7 @@ export const EstimacionesPage: React.FC<EstimacionesPageProps> = ({
     }
   };
 
+  /** Consolida y deduplica advertencias de calidad presentes en las estimaciones cargadas. */
   const globalAdvertenciasCalidad = useMemo(() => {
     const seen = new Set<string>();
     const list: string[] = [];
@@ -814,7 +422,6 @@ export const EstimacionesPage: React.FC<EstimacionesPageProps> = ({
     return list;
   }, [estimaciones]);
 
-  // Totales del listado cargado
   const resumenTotales = useMemo(() => {
     const bruto = estimaciones.reduce((s, e) => s + Number(e.monto_bruto ?? 0), 0);
     const neto = estimaciones.reduce((s, e) => s + Number(e.monto_neto ?? 0), 0);
@@ -983,6 +590,7 @@ export const EstimacionesPage: React.FC<EstimacionesPageProps> = ({
         <button
           type="button"
           onClick={() => {
+            if (tipoFilterId === 'TODOS') return;
             setLoading(true);
             setTipoFilterId('TODOS');
           }}
@@ -999,6 +607,7 @@ export const EstimacionesPage: React.FC<EstimacionesPageProps> = ({
             key={t.id_tipo_estimacion}
             type="button"
             onClick={() => {
+              if (tipoFilterId === t.id_tipo_estimacion) return;
               setLoading(true);
               setTipoFilterId(t.id_tipo_estimacion);
             }}
@@ -1035,874 +644,104 @@ export const EstimacionesPage: React.FC<EstimacionesPageProps> = ({
       ) : (
         <div className="space-y-3">
           {estimaciones.map((est) => {
-            const statusClave = (est.clave_estatus ?? 'BORRADOR') as BadgeVariant;
             const tipoNombre =
               tiposById[est.id_tipo_estimacion]?.nombre ??
               est.clave_tipo_estimacion ??
               'Estimación';
-            const factura = facturasByEstId[est.id_estimacion];
-            const isBusy = busyEstId === est.id_estimacion;
-
-            const isBorrador = statusClave === 'BORRADOR';
-            const isRechazada = statusClave === 'RECHAZADA';
-            const isEnRevision = statusClave === 'EN_REVISION';
-            const isAprobada = statusClave === 'APROBADA';
-            const isAutorizadaPago = statusClave === 'AUTORIZADA_PAGO';
-
             return (
-              <article
+              <EstimacionCard
                 key={est.id_estimacion}
-                className="bg-surface border border-line rounded-xl p-5 space-y-3.5 text-xs"
-              >
-                <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3">
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-bold text-accent">
-                        {tipoNombre} #{est.numero_estimacion}
-                      </span>
-                      <StatusBadge status={statusClave} />
-                      {est.version_subsanacion > 1 && (
-                        <span className="px-2 py-0.5 rounded bg-subtle text-[10px] font-mono text-fg-muted">
-                          Versión {est.version_subsanacion}
-                        </span>
-                      )}
-                      {factura && (
-                        <div className="inline-flex flex-wrap items-center gap-1.5">
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-info-bg text-accent text-[10px] font-semibold">
-                            <Receipt className="w-3 h-3" />
-                            CFDI: {factura.folio_fiscal}
-                          </span>
-                          <button
-                            type="button"
-                            disabled={downloadingCfdiKey === `FACTURA_PDF-${factura.id_factura}`}
-                            onClick={() => void handleDownloadCfdiFile(factura, 'FACTURA_PDF')}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-line-strong bg-canvas hover:border-brand text-[10px] font-semibold text-accent cursor-pointer disabled:opacity-50"
-                          >
-                            {downloadingCfdiKey === `FACTURA_PDF-${factura.id_factura}` ? (
-                              <Loader2 className="w-3 h-3 animate-spin" />
-                            ) : (
-                              <Download className="w-3 h-3" />
-                            )}
-                            <span>PDF</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={downloadingCfdiKey === `FACTURA_XML-${factura.id_factura}`}
-                            onClick={() => void handleDownloadCfdiFile(factura, 'FACTURA_XML')}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-line-strong bg-canvas hover:border-brand text-[10px] font-semibold text-accent cursor-pointer disabled:opacity-50"
-                          >
-                            {downloadingCfdiKey === `FACTURA_XML-${factura.id_factura}` ? (
-                              <Loader2 className="w-3 h-3 animate-spin" />
-                            ) : (
-                              <Download className="w-3 h-3" />
-                            )}
-                            <span>XML</span>
-                          </button>
-                          {onNavigateSection && (
-                            <button
-                              type="button"
-                              onClick={() => onNavigateSection('cierre')}
-                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium text-fg-muted hover:text-accent hover:underline cursor-pointer"
-                            >
-                              <FolderOpen className="w-3 h-3" />
-                              <span>Ver en Documentos</span>
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-fg-muted">
-                      <span>
-                        Periodo:{' '}
-                        <strong className="text-fg-soft">
-                          {est.periodo_inicio} al {est.periodo_fin}
-                        </strong>
-                      </span>
-                      <span>
-                        Presentación: <strong>{est.fecha_presentacion}</strong>
-                      </span>
-                      <span>
-                        Última modificación:{' '}
-                        <strong>{formatDateTime(est.fecha_ultima_modificacion)}</strong>
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Totales rápidos */}
-                  <div className="text-left lg:text-right shrink-0">
-                    <p className="text-[11px] text-fg-muted">
-                      Bruto: <strong>{formatMXN(est.monto_bruto)}</strong> · Amort.: -
-                      {formatMXN(est.monto_amortizacion)} · IVA: +{formatMXN(est.iva)} · SFP 0.5%: -
-                      {formatMXN(est.retencion_sfp)}
-                      {Number(est.retencion_atraso) > 0
-                        ? ` · Ret. atraso: -${formatMXN(est.retencion_atraso)}`
-                        : ''}
-                    </p>
-                    <p className="text-base font-bold text-ok-fg mt-0.5">
-                      Neto: {formatMXN(est.monto_neto)}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Motivo de rechazo visible directamente en el listado cuando estado === RECHAZADA */}
-                {isRechazada && est.ultimo_motivo_rechazo && (
-                  <div
-                    role="alert"
-                    className="p-3 rounded-lg bg-danger-bg/60 border border-danger-line text-danger-fg flex items-start gap-2"
-                  >
-                    <XCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                    <div>
-                      <span className="font-semibold">Motivo del rechazo: </span>
-                      <span>{est.ultimo_motivo_rechazo}</span>
-                    </div>
-                  </div>
-                )}
-
-                {/* Barra de acciones por rol y estatus */}
-                <div className="pt-3 border-t border-line flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setDetailTargetId(est.id_estimacion)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-line-strong bg-canvas hover:border-brand font-medium text-fg-soft cursor-pointer"
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                      <span>Ver carátula y revisiones</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => void handleExportExcel(est)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-line-strong bg-canvas hover:border-brand font-medium text-ok-fg cursor-pointer disabled:opacity-50"
-                    >
-                      {isBusy ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <FileSpreadsheet className="w-3.5 h-3.5" />
-                      )}
-                      <span>Exportar Excel</span>
-                    </button>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    {/* SUPERINTENDENTE: Editar / Eliminar borrador / Enviar a revisión */}
-                    {isSuperintendente && (isBorrador || isRechazada) && (
-                      <>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => void openEditOrSubsanarModal(est)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-line-strong hover:border-brand font-semibold text-fg-soft cursor-pointer disabled:opacity-50"
-                        >
-                          {isRechazada ? (
-                            <RotateCcw className="w-3.5 h-3.5 text-accent" />
-                          ) : (
-                            <Pencil className="w-3.5 h-3.5 text-accent" />
-                          )}
-                          <span>{isRechazada ? 'Subsanar estimación' : 'Editar borrador'}</span>
-                        </button>
-
-                        {isBorrador && (
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => void handleDeleteBorrador(est)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-danger-line text-danger-fg hover:bg-danger-bg font-medium cursor-pointer disabled:opacity-50"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>Eliminar borrador</span>
-                          </button>
-                        )}
-
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => void handleEnviarRevision(est)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand hover:bg-brand-hover text-white font-semibold cursor-pointer disabled:opacity-50"
-                        >
-                          <Send className="w-3.5 h-3.5" />
-                          <span>Enviar a revisión</span>
-                        </button>
-                      </>
-                    )}
-
-                    {/* SUPERVISOR: Dictamen (Aprobar / Rechazar con SatFirmaModal) */}
-                    {isSupervisor && isEnRevision && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setFirmaIntent({
-                              kind: 'DICTAMINAR',
-                              est,
-                              decision: 'RECHAZADA',
-                            })
-                          }
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-danger-solid hover:bg-rose-700 text-white font-semibold cursor-pointer"
-                        >
-                          <XCircle className="w-3.5 h-3.5" />
-                          <span>Rechazar (SAT)</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setFirmaIntent({
-                              kind: 'DICTAMINAR',
-                              est,
-                              decision: 'APROBADA',
-                            })
-                          }
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-ok-solid hover:bg-emerald-700 text-white font-semibold cursor-pointer"
-                        >
-                          <ShieldCheck className="w-3.5 h-3.5" />
-                          <span>Aprobar (SAT)</span>
-                        </button>
-                      </>
-                    )}
-
-                    {/* RESIDENTE: Autorizar pago con SatFirmaModal (APROBADA -> AUTORIZADA_PAGO) */}
-                    {isResidente && isAprobada && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setFirmaIntent({ kind: 'AUTORIZAR_PAGO', est })
-                        }
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-brand hover:bg-brand-hover text-white font-semibold cursor-pointer"
-                      >
-                        <ShieldCheck className="w-3.5 h-3.5" />
-                        <span>Autorizar pago (SAT)</span>
-                      </button>
-                    )}
-
-                    {/* SUPERINTENDENTE: Subir CFDI (.pdf + .xml) cuando AUTORIZADA_PAGO sin factura */}
-                    {isSuperintendente && isAutorizadaPago && !factura && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCfdiError(null);
-                          setCfdiUuid('');
-                          setCfdiMonto(String(est.monto_neto));
-                          setCfdiPdfFiles([]);
-                          setCfdiXmlFiles([]);
-                          setCfdiTarget(est);
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-brand hover:bg-brand-hover text-white font-semibold cursor-pointer"
-                      >
-                        <FileUp className="w-3.5 h-3.5" />
-                        <span>Subir factura CFDI (PDF + XML)</span>
-                      </button>
-                    )}
-
-                    {/* RESIDENTE / ADMIN: Registro manual de pago (RF-RES-06) SOLO si AUTORIZADA_PAGO + factura registrada */}
-                    {canRegisterManualPayment && isAutorizadaPago && factura && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPagoError(null);
-                          setPagoFecha(new Date().toISOString().slice(0, 10));
-                          setPagoMonto(String(factura.monto_factura ?? est.monto_neto));
-                          setPagoReferencia('');
-                          setPagoTarget(est);
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-ok-solid hover:bg-emerald-700 text-white font-semibold cursor-pointer"
-                      >
-                        <Banknote className="w-3.5 h-3.5" />
-                        <span>Registrar pago manual</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </article>
+                est={est}
+                tipoNombre={tipoNombre}
+                factura={facturasByEstId[est.id_estimacion]}
+                isBusy={busyEstId === est.id_estimacion}
+                downloadingCfdiKey={downloadingCfdiKey}
+                isSuperintendente={isSuperintendente}
+                isSupervisor={isSupervisor}
+                isResidente={isResidente}
+                canRegisterManualPayment={canRegisterManualPayment}
+                onViewDetalle={setDetailTargetId}
+                onExportExcel={(target) => void handleExportExcel(target)}
+                onEditOrSubsanar={(target) => void openEditOrSubsanarModal(target)}
+                onDeleteBorrador={(target) => void handleDeleteBorrador(target)}
+                onEnviarRevision={(target) => void handleEnviarRevision(target)}
+                onDictaminar={(target, decision) =>
+                  setFirmaIntent({ kind: 'DICTAMINAR', est: target, decision })
+                }
+                onAutorizarPago={(target) =>
+                  setFirmaIntent({ kind: 'AUTORIZAR_PAGO', est: target })
+                }
+                onOpenCfdiModal={(target) => setCfdiTarget(target)}
+                onOpenPagoModal={(target, factura) =>
+                  setPagoTarget({
+                    est: target,
+                    defaultMonto: factura.monto_factura ?? target.monto_neto,
+                  })
+                }
+                onDownloadCfdi={(factura, categoria) =>
+                  void handleDownloadCfdiFile(factura, categoria)
+                }
+                onNavigateSection={onNavigateSection}
+              />
             );
           })}
         </div>
       )}
 
       {/* MODAL 1: CREAR BORRADOR / CORREGIR ESTIMACIÓN */}
-      {showEditorModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-          onClick={() => !savingEditor && setShowEditorModal(false)}
-        >
-          <form
-            onSubmit={(e) => void handleSaveEditor(e)}
-            onClick={(e) => e.stopPropagation()}
-            className="bg-surface border border-line rounded-xl max-w-4xl w-full p-5 space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto text-xs"
-          >
-            <div className="flex items-start justify-between gap-3 border-b border-line pb-3">
-              <div>
-                <h3 className="text-sm font-semibold text-fg">
-                  {editingEst
-                    ? `Corregir / Subsanar Estimación #${editingEst.numero_estimacion}`
-                    : `Nuevo Borrador · Estimación #${siguienteNumeroParaTipo}`}
-                </h3>
-                <p className="text-[11px] text-fg-muted mt-0.5">
-                  Busca y selecciona los conceptos de obra capturando únicamente la cantidad
-                  &quot;De esta estimación&quot;. Guardado manual como BORRADOR.
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={savingEditor}
-                onClick={() => setShowEditorModal(false)}
-                aria-label="Cerrar"
-                className="p-1 text-fg-muted hover:text-fg cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div
-              className={`grid grid-cols-1 gap-3 ${
-                editingEst ? 'sm:grid-cols-2' : 'sm:grid-cols-3'
-              }`}
-            >
-              {!editingEst && (
-                <div>
-                  <label className="block text-[11px] font-medium text-fg-soft mb-1">
-                    Tipo de estimación *
-                  </label>
-                  <select
-                    value={editorForm.id_tipo_estimacion}
-                    disabled={savingEditor}
-                    onChange={(e) => {
-                      setEditorForm({ ...editorForm, id_tipo_estimacion: e.target.value });
-                      setEditorFieldErrors((p) => ({ ...p, id_tipo_estimacion: '' }));
-                    }}
-                    className="w-full px-3 py-2 rounded-lg border border-line-strong bg-canvas cursor-pointer"
-                  >
-                    <option value="">Selecciona tipo</option>
-                    {tiposEstimacion.map((t) => (
-                      <option key={t.id_tipo_estimacion} value={String(t.id_tipo_estimacion)}>
-                        {t.nombre}
-                      </option>
-                    ))}
-                  </select>
-                  {editorFieldErrors.id_tipo_estimacion && (
-                    <p className="text-[11px] text-danger-fg mt-1">
-                      {editorFieldErrors.id_tipo_estimacion}
-                    </p>
-                  )}
-                </div>
-              )}
-
-              <div>
-                <label className="block text-[11px] font-medium text-fg-soft mb-1">
-                  Periodo inicio *
-                </label>
-                <input
-                  type="date"
-                  disabled={savingEditor}
-                  value={editorForm.periodo_inicio}
-                  onChange={(e) => {
-                    setEditorForm({ ...editorForm, periodo_inicio: e.target.value });
-                    setEditorFieldErrors((p) => ({ ...p, periodo_inicio: '', periodo_fin: '' }));
-                  }}
-                  className="w-full px-3 py-2 rounded-lg border border-line-strong bg-canvas"
-                />
-                {editorFieldErrors.periodo_inicio && (
-                  <p className="text-[11px] text-danger-fg mt-1">
-                    {editorFieldErrors.periodo_inicio}
-                  </p>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-medium text-fg-soft mb-1">
-                  Periodo fin *
-                </label>
-                <input
-                  type="date"
-                  disabled={savingEditor}
-                  value={editorForm.periodo_fin}
-                  onChange={(e) => {
-                    setEditorForm({ ...editorForm, periodo_fin: e.target.value });
-                    setEditorFieldErrors((p) => ({ ...p, periodo_fin: '' }));
-                  }}
-                  className="w-full px-3 py-2 rounded-lg border border-line-strong bg-canvas"
-                />
-                {editorFieldErrors.periodo_fin && (
-                  <p className="text-[11px] text-danger-fg mt-1">
-                    {editorFieldErrors.periodo_fin}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {/* Amortización editable y Retención por atraso */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-canvas border border-line">
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-[11px] font-medium text-fg-soft">
-                    Amortización anticipo MXN (default {editorPreview.defaultPct}%)
-                  </label>
-                  {amortizacionManual !== null && (
-                    <button
-                      type="button"
-                      onClick={() => setAmortizacionManual(null)}
-                      className="text-[10px] text-accent hover:underline cursor-pointer"
-                    >
-                      Usar {editorPreview.defaultPct}%
-                    </button>
-                  )}
-                </div>
-                <input
-                  type="number"
-                  min={0}
-                  step="0.01"
-                  disabled={savingEditor}
-                  onKeyDown={blockNegativeKey}
-                  value={
-                    amortizacionManual !== null
-                      ? amortizacionManual
-                      : editorPreview.amortSugerida.toFixed(2)
-                  }
-                  onChange={(e) => setAmortizacionManual(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-line-strong bg-surface"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-medium text-fg-soft mb-1">
-                  Retención por atraso MXN
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  step="0.01"
-                  disabled={savingEditor}
-                  onKeyDown={blockNegativeKey}
-                  value={editorForm.retencion_atraso}
-                  onChange={(e) => {
-                    setEditorForm({ ...editorForm, retencion_atraso: e.target.value });
-                    setEditorFieldErrors((p) => ({ ...p, retencion_atraso: '' }));
-                  }}
-                  placeholder="0.00"
-                  className="w-full px-3 py-2 rounded-lg border border-line-strong bg-surface"
-                />
-                {editorFieldErrors.retencion_atraso && (
-                  <p className="text-[11px] text-danger-fg mt-1">
-                    {editorFieldErrors.retencion_atraso}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {/* Buscador + selector de conceptos */}
-            <div className="space-y-2.5">
-              <div className="relative max-w-md">
-                <Search className="w-4 h-4 text-fg-muted absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={conceptSearch}
-                  onChange={(e) => setConceptSearch(e.target.value)}
-                  placeholder="Buscar concepto por clave, descripción o partida..."
-                  className="w-full pl-9 pr-3 py-2 rounded-lg border border-line-strong bg-canvas"
-                />
-              </div>
-
-              <div className="border border-line rounded-xl overflow-hidden max-h-64 overflow-y-auto">
-                <table className="w-full text-left border-collapse text-[11px]">
-                  <thead className="sticky top-0 bg-canvas border-b border-line text-[10px] uppercase text-fg-muted">
-                    <tr>
-                      <th className="py-2 px-3 w-10" />
-                      <th className="py-2 px-2">Clave / Concepto</th>
-                      <th className="py-2 px-2 text-right">Presup.</th>
-                      <th className="py-2 px-2 text-right">P.U.</th>
-                      <th className="py-2 px-3 text-right text-accent w-36">
-                        De esta estimación *
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-line">
-                    {filteredConceptosCatalog.map((c) => {
-                      const checked = selectedConceptIds.includes(c.id_obra_concepto);
-                      const maxVol =
-                        Number(c.cantidad_presupuestada) +
-                        Number(c.cantidad_adicional_autorizada);
-                      return (
-                        <tr
-                          key={c.id_obra_concepto}
-                          className={checked ? 'bg-info-bg/30' : 'hover:bg-subtle/40'}
-                        >
-                          <td className="py-2 px-3 text-center">
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => toggleConceptSelection(c.id_obra_concepto)}
-                              className="cursor-pointer"
-                            />
-                          </td>
-                          <td className="py-2 px-2">
-                            <span className="font-mono font-semibold text-accent mr-1.5">
-                              {c.clave_concepto}
-                            </span>
-                            <span className="text-fg">{c.descripcion}</span>
-                          </td>
-                          <td className="py-2 px-2 text-right text-fg-muted whitespace-nowrap">
-                            {maxVol.toLocaleString('es-MX')}
-                          </td>
-                          <td className="py-2 px-2 text-right whitespace-nowrap">
-                            {formatMXN(c.precio_unitario)}
-                          </td>
-                          <td className="py-2 px-3 text-right">
-                            <input
-                              type="number"
-                              min={0}
-                              step="0.01"
-                              disabled={!checked || savingEditor}
-                              onKeyDown={blockNegativeKey}
-                              value={cantidadesDraft[c.id_obra_concepto] ?? ''}
-                              onChange={(e) =>
-                                setCantidadesDraft((prev) => ({
-                                  ...prev,
-                                  [c.id_obra_concepto]: e.target.value,
-                                }))
-                              }
-                              placeholder="0.00"
-                              className="w-28 px-2 py-1 rounded border border-line-strong bg-surface text-right disabled:opacity-40"
-                            />
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-              {editorFieldErrors.conceptos && (
-                <p className="text-[11px] text-danger-fg">{editorFieldErrors.conceptos}</p>
-              )}
-            </div>
-
-            {/* Vista previa de totales */}
-            <div className="p-3.5 rounded-xl bg-canvas border border-line grid grid-cols-2 sm:grid-cols-5 gap-3 text-[11px]">
-              <div>
-                <span className="text-fg-muted block">Importe Bruto</span>
-                <strong className="text-fg">{formatMXN(editorPreview.importeBruto)}</strong>
-              </div>
-              <div>
-                <span className="text-fg-muted block">Amortización</span>
-                <strong className="text-warn-fg">
-                  -{formatMXN(editorPreview.amortActiva)}
-                </strong>
-              </div>
-              <div>
-                <span className="text-fg-muted block">IVA 16%</span>
-                <strong className="text-fg">+{formatMXN(editorPreview.iva)}</strong>
-              </div>
-              <div>
-                <span className="text-fg-muted block">Retención 0.5% SFP</span>
-                <strong className="text-danger-fg">-{formatMXN(editorPreview.retSfp)}</strong>
-              </div>
-              <div>
-                <span className="text-fg-muted block">Total Neto Estimado</span>
-                <strong className="text-ok-fg text-xs">
-                  {formatMXN(editorPreview.montoNeto)}
-                </strong>
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2 border-t border-line">
-              <button
-                type="button"
-                disabled={savingEditor}
-                onClick={() => setShowEditorModal(false)}
-                className="px-3.5 py-2 rounded-lg border border-line-strong cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                disabled={savingEditor}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-brand hover:bg-brand-hover disabled:opacity-60 text-white font-semibold cursor-pointer"
-              >
-                {savingEditor && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>
-                  {editingEst ? 'Guardar correcciones' : 'Guardar borrador'}
-                </span>
-              </button>
-            </div>
-          </form>
-        </div>
+      {showEditorModal && idObraNum && (
+        <EstimacionEditorModal
+          idObra={idObraNum}
+          editingEst={editingEst}
+          initialDetalles={editingInitialDetalles}
+          defaultTipoId={defaultEditorTipoId}
+          tiposEstimacion={tiposEstimacion}
+          estimaciones={estimaciones}
+          conceptosObra={conceptosObra}
+          defaultAmortizacionPct={
+            selectedContrato?.anticipos_por_ejercicio?.[0]?.porcentaje_amortizacion
+          }
+          onClose={() => {
+            setShowEditorModal(false);
+            setEditingEst(null);
+            setEditingInitialDetalles([]);
+          }}
+          onSaved={async (msg) => {
+            setSuccessMsg(msg);
+            setShowEditorModal(false);
+            setEditingEst(null);
+            setEditingInitialDetalles([]);
+            await loadEstimacionesData();
+          }}
+          onError={setErrorMsg}
+        />
       )}
 
       {/* MODAL 2: SUBIDA FÍSICA DE CFDI (.pdf + .xml) (RF-SUPT-05) */}
       {cfdiTarget && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-          onClick={() => !uploadingCfdi && setCfdiTarget(null)}
-        >
-          <form
-            onSubmit={(e) => void handleUploadCfdi(e)}
-            onClick={(e) => e.stopPropagation()}
-            className="bg-surface border border-line rounded-xl max-w-lg w-full p-5 space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto text-xs"
-          >
-            <div className="flex items-start justify-between gap-2 border-b border-line pb-3">
-              <div>
-                <h3 className="text-sm font-semibold text-fg">
-                  Subir Factura CFDI · Estimación #{cfdiTarget.numero_estimacion}
-                </h3>
-                <p className="text-[11px] text-fg-muted mt-0.5">
-                  Adjunta la representación impresa en PDF y el comprobante XML timbrado.
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={uploadingCfdi}
-                onClick={() => setCfdiTarget(null)}
-                className="p-1 text-fg-muted hover:text-fg cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[11px] font-medium text-fg-soft mb-1">
-                  Folio Fiscal UUID *
-                </label>
-                <input
-                  type="text"
-                  disabled={uploadingCfdi}
-                  value={cfdiUuid}
-                  onChange={(e) => {
-                    setCfdiUuid(e.target.value);
-                    setCfdiFieldErrors((p) => ({ ...p, cfdiUuid: '' }));
-                  }}
-                  placeholder="Ej. 550E8400-E29B-41D4-A716-446655440000"
-                  className="w-full px-3 py-2 rounded-lg border border-line-strong bg-canvas font-mono"
-                />
-                {cfdiFieldErrors.cfdiUuid && (
-                  <p className="text-[11px] text-danger-fg mt-1">{cfdiFieldErrors.cfdiUuid}</p>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-medium text-fg-soft mb-1">
-                  Monto factura MXN *
-                </label>
-                <input
-                  type="number"
-                  min={0.01}
-                  step="0.01"
-                  disabled={uploadingCfdi}
-                  onKeyDown={blockNegativeKey}
-                  value={cfdiMonto}
-                  onChange={(e) => {
-                    setCfdiMonto(e.target.value);
-                    setCfdiFieldErrors((p) => ({ ...p, cfdiMonto: '' }));
-                  }}
-                  className="w-full px-3 py-2 rounded-lg border border-line-strong bg-canvas"
-                />
-                {cfdiFieldErrors.cfdiMonto && (
-                  <p className="text-[11px] text-danger-fg mt-1">{cfdiFieldErrors.cfdiMonto}</p>
-                )}
-              </div>
-            </div>
-
-            <div className="space-y-3">
-              <div>
-                <label className="block text-[11px] font-medium text-fg-soft mb-1">
-                  Representación impresa PDF (.pdf) *
-                </label>
-                <FileDropzone
-                  files={cfdiPdfFiles}
-                  onChange={(f) => {
-                    setCfdiPdfFiles(f);
-                    setCfdiFieldErrors((p) => ({ ...p, cfdiPdf: '' }));
-                  }}
-                  maxFiles={1}
-                  accept=".pdf"
-                  helperText="Adjunta el archivo PDF de la factura CFDI"
-                />
-                {cfdiFieldErrors.cfdiPdf && (
-                  <p className="text-[11px] text-danger-fg mt-1">{cfdiFieldErrors.cfdiPdf}</p>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-medium text-fg-soft mb-1">
-                  Comprobante fiscal XML (.xml) *
-                </label>
-                <FileDropzone
-                  files={cfdiXmlFiles}
-                  onChange={(f) => {
-                    setCfdiXmlFiles(f);
-                    setCfdiFieldErrors((p) => ({ ...p, cfdiXml: '' }));
-                  }}
-                  maxFiles={1}
-                  accept=".xml"
-                  helperText="Adjunta el archivo XML timbrado ante el SAT"
-                />
-                {cfdiFieldErrors.cfdiXml && (
-                  <p className="text-[11px] text-danger-fg mt-1">{cfdiFieldErrors.cfdiXml}</p>
-                )}
-              </div>
-            </div>
-
-            {cfdiError && (
-              <div
-                role="alert"
-                className="flex items-start gap-2 p-2.5 rounded-lg bg-danger-bg border border-danger-line text-danger-fg"
-              >
-                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{cfdiError}</span>
-              </div>
-            )}
-
-            <div className="flex justify-end gap-2 pt-2 border-t border-line">
-              <button
-                type="button"
-                disabled={uploadingCfdi}
-                onClick={() => setCfdiTarget(null)}
-                className="px-3.5 py-2 rounded-lg border border-line-strong cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                disabled={uploadingCfdi}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-brand hover:bg-brand-hover disabled:opacity-60 text-white font-semibold cursor-pointer"
-              >
-                {uploadingCfdi && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>{uploadingCfdi ? 'Subiendo CFDI...' : 'Registrar CFDI'}</span>
-              </button>
-            </div>
-          </form>
-        </div>
+        <EstimacionCfdiModal
+          target={cfdiTarget}
+          onClose={() => setCfdiTarget(null)}
+          onUploaded={async (msg) => {
+            setSuccessMsg(msg);
+            setCfdiTarget(null);
+            await loadEstimacionesData();
+          }}
+        />
       )}
 
       {/* MODAL 3: REGISTRO MANUAL DE PAGO (RF-RES-06) */}
       {pagoTarget && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-          onClick={() => !savingPago && setPagoTarget(null)}
-        >
-          <form
-            onSubmit={(e) => void handleRegistrarPago(e)}
-            onClick={(e) => e.stopPropagation()}
-            className="bg-surface border border-line rounded-xl max-w-md w-full p-5 space-y-4 shadow-2xl text-xs"
-          >
-            <div className="flex items-start justify-between gap-2 border-b border-line pb-3">
-              <div className="flex items-center gap-2">
-                <Banknote className="w-4 h-4 text-ok-fg" />
-                <div>
-                  <h3 className="text-sm font-semibold text-fg">
-                    Registrar Pago Manual · Estimación #{pagoTarget.numero_estimacion}
-                  </h3>
-                  <p className="text-[11px] text-fg-muted">
-                    Registra el pago efectuado para marcar la estimación como LIQUIDADA.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={savingPago}
-                onClick={() => setPagoTarget(null)}
-                className="p-1 text-fg-muted hover:text-fg cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              <div>
-                <label className="block text-[11px] font-medium text-fg-soft mb-1">
-                  Fecha de pago *
-                </label>
-                <input
-                  type="date"
-                  disabled={savingPago}
-                  value={pagoFecha}
-                  onChange={(e) => {
-                    setPagoFecha(e.target.value);
-                    setPagoFieldErrors((p) => ({ ...p, pagoFecha: '' }));
-                  }}
-                  className="w-full px-3 py-2 rounded-lg border border-line-strong bg-canvas"
-                />
-                {pagoFieldErrors.pagoFecha && (
-                  <p className="text-[11px] text-danger-fg mt-1">{pagoFieldErrors.pagoFecha}</p>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-medium text-fg-soft mb-1">
-                  Monto pagado MXN *
-                </label>
-                <input
-                  type="number"
-                  min={0.01}
-                  step="0.01"
-                  disabled={savingPago}
-                  onKeyDown={blockNegativeKey}
-                  value={pagoMonto}
-                  onChange={(e) => {
-                    setPagoMonto(e.target.value);
-                    setPagoFieldErrors((p) => ({ ...p, pagoMonto: '' }));
-                  }}
-                  className="w-full px-3 py-2 rounded-lg border border-line-strong bg-canvas"
-                />
-                {pagoFieldErrors.pagoMonto && (
-                  <p className="text-[11px] text-danger-fg mt-1">{pagoFieldErrors.pagoMonto}</p>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-medium text-fg-soft mb-1">
-                  Referencia bancaria / Folio de transferencia *
-                </label>
-                <input
-                  type="text"
-                  disabled={savingPago}
-                  value={pagoReferencia}
-                  onChange={(e) => {
-                    setPagoReferencia(e.target.value);
-                    setPagoFieldErrors((p) => ({ ...p, pagoReferencia: '' }));
-                  }}
-                  placeholder="Ej. SPEI-20251130-004821"
-                  className="w-full px-3 py-2 rounded-lg border border-line-strong bg-canvas font-mono"
-                />
-                {pagoFieldErrors.pagoReferencia && (
-                  <p className="text-[11px] text-danger-fg mt-1">
-                    {pagoFieldErrors.pagoReferencia}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {pagoError && (
-              <div
-                role="alert"
-                className="flex items-start gap-2 p-2.5 rounded-lg bg-danger-bg border border-danger-line text-danger-fg"
-              >
-                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{pagoError}</span>
-              </div>
-            )}
-
-            <div className="flex justify-end gap-2 pt-2 border-t border-line">
-              <button
-                type="button"
-                disabled={savingPago}
-                onClick={() => setPagoTarget(null)}
-                className="px-3.5 py-2 rounded-lg border border-line-strong cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                disabled={savingPago}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-ok-solid hover:bg-emerald-700 disabled:opacity-60 text-white font-semibold cursor-pointer"
-              >
-                {savingPago && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>{savingPago ? 'Registrando pago...' : 'Confirmar liquidación'}</span>
-              </button>
-            </div>
-          </form>
-        </div>
+        <EstimacionPagoModal
+          target={pagoTarget.est}
+          defaultMonto={pagoTarget.defaultMonto}
+          onClose={() => setPagoTarget(null)}
+          onPaid={async (msg) => {
+            setSuccessMsg(msg);
+            setPagoTarget(null);
+            await loadEstimacionesData();
+          }}
+        />
       )}
 
       {/* MODAL 4: VER CARÁTULA, CONCEPTOS Y REVISIONES */}
