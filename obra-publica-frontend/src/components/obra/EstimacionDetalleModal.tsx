@@ -75,6 +75,7 @@ const EstimacionDetalleModalInner: React.FC<{
   useEffect(() => {
     let cancelled = false;
 
+    // getCaratula y listRevisiones son no bloqueantes porque una estimación en borrador puede no tenerlos aún.
     Promise.all([
       estimacionesService.getDetalle(idEstimacion),
       estimacionesService.getCaratula(idEstimacion).catch(() => null),

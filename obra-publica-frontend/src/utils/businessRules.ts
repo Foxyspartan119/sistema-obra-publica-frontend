@@ -105,6 +105,7 @@ export function validarLoteArchivos(
     };
   }
 
+  // Aviso de terminación: junto con MAX_BATCH_FILES (6), exige exactamente 6 imágenes JPG/PNG.
   if(
     options?.minFotosAvisoTerminacion &&
     files.length < BUSINESS_CONSTANTS.MIN_FOTOS_TERMINACION
@@ -232,6 +233,7 @@ export function puedeOperarEnObra(
     };
   }
 
+  // Se permite 'cierre' en estos estados para cargar contrato, pólizas y expediente previo antes de arrancar obra.
   if (estadoObra === 'EN_CONFIGURACION' || estadoObra === 'ALERTA_VACANTE_OPERATIVA') {
     if (accion === 'bitacora' || accion === 'estimacion' || accion === 'generadores') {
       return {

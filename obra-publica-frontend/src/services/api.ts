@@ -47,6 +47,10 @@ export function getAccessToken(): string | null {
   }
 }
 
+/**
+ * Guarda el JWT en sessionStorage (sesión de pestaña) y solo actualiza localStorage
+ * si ya existía persistencia previa, para que el refresco silencioso no cambie el alcance de sesión.
+ */
 export function setAccessToken(token: string): void {
   try {
     sessionStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, token);
@@ -67,6 +71,10 @@ export function clearAccessToken(): void {
   }
 }
 
+/**
+ * Suscribe listeners de cierre de sesión por HTTP 401.
+ * En navegador usa CustomEvent sobre window; en entornos sin DOM cae al Set en memoria.
+ */
 export function onSessionExpired(listener: SessionExpiredListener): () => void {
   sessionExpiredListeners.add(listener);
 
@@ -87,6 +95,7 @@ export function onSessionExpired(listener: SessionExpiredListener): () => void {
   };
 }
 
+/** Limpia los tokens antes de notificar para evitar peticiones concurrentes con un JWT vencido. */
 function notifySessionExpired(message: string = SESSION_EXPIRED_MESSAGE): void {
   clearAccessToken();
 
@@ -164,6 +173,10 @@ async function extractFastApiError(response: Response): Promise<string> {
   return fallback;
 }
 
+/**
+ * Extrae el nombre de descarga desde Content-Disposition dando prioridad a RFC 5987
+ * (filename*=UTF-8'') para conservar acentos/ñ y cayendo a filename ASCII si no existe.
+ */
 function extractFileNameFromDisposition(header: string | null): string | undefined {
   if (!header) return undefined;
 

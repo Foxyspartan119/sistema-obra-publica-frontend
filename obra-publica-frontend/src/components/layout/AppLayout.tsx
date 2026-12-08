@@ -44,6 +44,7 @@ const APPEARANCE_OPTIONS: readonly { id: Appearance; name: string; icon: typeof 
   { id: 'oscuro', name: 'Oscuro', icon: Moon },
 ];
 
+/** Clasifica las alertas internas del backend por palabras clave en `tipo` para enrutarlas al módulo destino. */
 function mapBackendAlertSection(tipo: string, isAdmin: boolean): {
   seccionDestino: string;
   categoria: SystemNotification['categoria'];
@@ -247,6 +248,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
       } else if (upper.includes('PROGRAMA') || upper.includes('ATRASO') || upper.includes('ACTIVIDAD')) {
         counts.programa += 1;
       } else if (upper.includes('VACANTE') && isAdmin) {
+        // Evita duplicar la alerta de API sobre las obras ya contadas con estatus ALERTA_VACANTE_OPERATIVA.
         counts['admin-obras'] = Math.max(counts['admin-obras'], 1);
       }
     }

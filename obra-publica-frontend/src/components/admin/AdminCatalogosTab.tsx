@@ -200,6 +200,7 @@ export const AdminCatalogosTab: React.FC = () => {
         registro_padron: registroPadron,
       });
 
+      // Registra en un segundo paso (no transaccional) el dominio del contratista en Cat_Correos_Autorizados (RNF-SEG-06).
       if (domFormatted && Number.isInteger(Number(created.id))) {
         await adminService.createCorreoAutorizado({
           id_contratista: Number(created.id),
@@ -398,6 +399,7 @@ export const AdminCatalogosTab: React.FC = () => {
           activo: e.activo,
           canDeactivate: true,
         }));
+      // Tipos de nota y de ensayo son de solo lectura aquí porque sus claves gobiernan reglas de flujo y normas.
       case 'tipos-nota-bitacora':
         return tiposNota.map((t) => ({
           id: t.id_tipo_nota,

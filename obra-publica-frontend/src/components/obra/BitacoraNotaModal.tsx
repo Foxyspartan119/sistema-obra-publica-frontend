@@ -20,6 +20,7 @@ interface BitacoraNotaModalProps {
   onSaved: (nota: BackendBitacoraNota, mode: 'create' | 'edit') => void;
 }
 
+// Reglas de segregación de tipos de nota por rol al crear (en edición se muestra el catálogo completo).
 const SUPERVISOR_EXCLUDED_NOTE_CLAVES = new Set([
   'APERTURA',
   'CIERRE',
@@ -126,6 +127,7 @@ const BitacoraNotaModalInner: React.FC<Omit<BitacoraNotaModalProps, 'open'>> = (
   const isAvisoTerminacion = claveTipoNota.toUpperCase().includes('TERMINACION');
   const isAdicional = claveTipoNota.toUpperCase().includes('ADICIONAL');
   const minFotosRequeridas = resolveMinFotosNota(claveTipoNota);
+  // En edición suma fotos ya almacenadas + nuevas para no exigir volver a subir las 6 fotos mínimas.
   const existingFotosCount = isEditing ? editingNota.evidencias.length : 0;
   const totalFotosCount = existingFotosCount + files.length;
 
@@ -183,6 +185,7 @@ const BitacoraNotaModalInner: React.FC<Omit<BitacoraNotaModalProps, 'open'>> = (
         });
       }
 
+      // Persistencia en dos pasos: primero se guarda la nota y luego se suben las evidencias ligadas a su id_nota.
       if (files.length > 0) {
         await bitacoraService.uploadEvidencias({
           archivos: files,

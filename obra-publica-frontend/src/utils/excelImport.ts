@@ -67,6 +67,7 @@ export function downloadCatalogoTemplateCsv(): void {
     ],
   ];
 
+  // Prefijo BOM UTF-8 (\uFEFF) para que Excel en Windows reconozca acentos y ñ sin corrupción.
   const csvContent =
     '\uFEFF' +
     [headers.join(','), ...sampleRows.map((r) => r.map((v) => `"${v}"`).join(','))].join(

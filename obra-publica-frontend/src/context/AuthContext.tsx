@@ -181,6 +181,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const hydrateProfile = async () => {
       try {
+        // skipAuthRedirect evita mostrar aviso de "sesión expirada" si el JWT venció antes de abrir la pestaña.
         const perfil = await apiGet<BackendUsuarioPublic>('/usuarios-accesos/mi-perfil', {
           skipAuthRedirect: true,
         });
@@ -240,6 +241,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [user, logout]);
 
   const login = useCallback(async (correo: string, password: string): Promise<UserRole> => {
+    // FastAPI OAuth2PasswordRequestForm exige form-urlencoded con los campos exactos username y password.
     const credentials = new URLSearchParams({
       username: correo.trim().toLowerCase(),
       password,
@@ -266,6 +268,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUser(session);
       return session.rol;
     } catch (err) {
+      // Si falla la carga del perfil, revierte el token recién guardado para no dejar sesión a medias.
       clearAccessToken();
       setUser(null);
       throw err;

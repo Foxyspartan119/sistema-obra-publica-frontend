@@ -230,6 +230,7 @@ export const estimacionesService = {
     idEstimacion: number,
     payload: BackendDictamenInput
   ): Promise<BackendRevisionEstimacion> {
+    // skipAuthRedirect evita cerrar la sesión global cuando el 401 corresponde a credenciales SAT inválidas.
     return apiPost<BackendRevisionEstimacion>(
       `/estimaciones/${idEstimacion}/dictaminar`,
       payload,
@@ -241,6 +242,7 @@ export const estimacionesService = {
     idEstimacion: number,
     payload: BackendAutorizacionPagoInput
   ): Promise<BackendEstimacion> {
+    // skipAuthRedirect evita cerrar la sesión global cuando el 401 corresponde a credenciales SAT inválidas.
     return apiPatch<BackendEstimacion>(
       `/estimaciones/${idEstimacion}/autorizar-pago`,
       payload,

@@ -189,7 +189,9 @@ export const ObraInicioPage: React.FC<ObraInicioPageProps> = ({ onNavigateSectio
   const latestAvance =
     sortedAvances.length > 0 ? sortedAvances[sortedAvances.length - 1] : null;
 
-  // Los 4 porcentajes separados requeridos (RF-DIR-01)
+  // Los 4 porcentajes separados requeridos (RF-DIR-01).
+  // DIRECTIVO/ADMINISTRADOR reciben autorizado vs. pagado separados desde /directivo/dashboard;
+  // los perfiles operativos (sin acceso a ese endpoint) caen al último corte en Avances_Fisicos.
   const avanceFisicoProgramado = useMemo(() => {
     if (currentDashboardObra) {
       return Number(Number(currentDashboardObra.avance_fisico_programado_pct).toFixed(2));
@@ -235,7 +237,8 @@ export const ObraInicioPage: React.FC<ObraInicioPageProps> = ({ onNavigateSectio
   const alertasRojas = alertasInternas.filter((a) => a.severidad === 'ROJA');
   const alertasAmarillas = alertasInternas.filter((a) => a.severidad === 'AMARILLA');
 
-  // Coordenadas para curva histórica de Avances_Fisicos
+  // Coordenadas para curva histórica de Avances_Fisicos:
+  // eje X espaciado por índice (centrado si solo existe 1 corte para evitar 0/0) y eje Y invertido (0 arriba).
   const chartWidth = 580;
   const chartHeight = 155;
   const chartPoints = useMemo(() => {

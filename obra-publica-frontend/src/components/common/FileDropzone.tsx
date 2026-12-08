@@ -85,6 +85,7 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
     const nextFiles = [...files];
 
     for (const file of incoming) {
+      // break detiene el lote al alcanzar límites globales; continue descarta solo el archivo inválido.
       if (nextFiles.length >= effectiveMaxFiles) {
         setError(
           `Límite alcanzado: máximo ${effectiveMaxFiles} archivo(s) permitido(s) por carga.`
@@ -116,6 +117,7 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
         continue;
       }
 
+      // Valida también contra la lista blanca global del dominio (businessRules.ts).
       const check = validarArchivo(file);
       if (!check.valido) {
         setError(check.error ?? 'Archivo no permitido.');

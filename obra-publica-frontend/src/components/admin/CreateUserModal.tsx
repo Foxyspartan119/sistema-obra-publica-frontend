@@ -66,6 +66,7 @@ const CreateUserModalForm: React.FC<{
   const [submitting, setSubmitting] = useState(false);
 
   const requiresRfc = isOperationalProfile(rol);
+  // Bloquea cambio de rol si es Administrador o tiene obras/historial operativo para preservar trazabilidad de firmas.
   const roleLockedInEdit =
     isEditing &&
     editingUser !== null &&
@@ -134,6 +135,7 @@ const CreateUserModalForm: React.FC<{
     const opName = isEditing ? 'Editar cuenta de usuario' : 'Registrar cuenta de usuario';
     try {
       if (isEditing && editingUser) {
+        // Omite password si viene vacía e id_rol_usuario si no cambió para evitar rechazos 400 en el backend.
         const updated = await adminService.updateUsuario(editingUser.id, {
           nombre_completo: nombreTrim,
           correo: correoNorm,

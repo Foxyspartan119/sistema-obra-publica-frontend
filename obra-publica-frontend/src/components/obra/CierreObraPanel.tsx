@@ -37,6 +37,11 @@ export const CierreObraPanel: React.FC = () => {
   const obraFiniquitada =
     selectedObra.estado === 'FINIQUITADA' || actaResult !== null;
 
+  /**
+   * Emite el acta de finiquito con firma SAT del Residente.
+   * Las precondiciones (aviso con 6 fotos y estimaciones liquidadas) se validan en el backend;
+   * el catch relanza el error a propósito para mantener abierto SatFirmaModal mostrando el rechazo.
+   */
   const handleConfirmFiniquito = async (payload: SatFirmaPayload) => {
     if (!validIdObra) {
       throw new Error('Selecciona una obra válida antes de emitir el finiquito.');

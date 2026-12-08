@@ -58,6 +58,7 @@ export const ReportesPage: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [auditExports, setAuditExports] = useState<ExportAuditEntry[]>([]);
 
+  // Prioridad de 4 niveles para resolver la obra del reporte (permite abrir Reportes sin selección previa).
   const effectiveObraId = useMemo<number | null>(() => {
     const manual = Number(selectedReportObraId);
     if (Number.isInteger(manual) && manual > 0) return manual;

@@ -150,6 +150,7 @@ export const bitacoraService = {
   },
 
   firmarNota(idNota: number, payload: BackendFirmaInput): Promise<BackendBitacoraNota> {
+    // skipAuthRedirect evita cerrar sesión si el 401 proviene de contraseña SAT incorrecta en el modal.
     return apiPatch<BackendBitacoraNota>(
       `/bitacora-expediente/notas/${idNota}/firmar`,
       payload,
@@ -230,6 +231,7 @@ export const bitacoraService = {
     idReporte: number,
     payload: BackendFirmaInput
   ): Promise<BackendReporteDiario> {
+    // skipAuthRedirect evita cerrar sesión si el 401 proviene de contraseña SAT incorrecta en el modal.
     return apiPatch<BackendReporteDiario>(
       `/bitacora-expediente/reportes-diarios/${idReporte}/firmar`,
       payload,

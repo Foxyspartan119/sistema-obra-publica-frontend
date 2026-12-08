@@ -333,5 +333,6 @@ const SatFirmaModalInner: React.FC<Omit<SatFirmaModalProps, 'open'>> = ({
 
 export const SatFirmaModal: React.FC<SatFirmaModalProps> = ({ open, ...rest }) => {
   if (!open) return null;
+  // key={rest.title} remonta el formulario al cambiar de operación para limpiar contraseña y motivo previos.
   return <SatFirmaModalInner key={rest.title} {...rest} />;
 };

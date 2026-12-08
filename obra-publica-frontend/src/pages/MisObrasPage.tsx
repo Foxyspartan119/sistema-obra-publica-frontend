@@ -57,6 +57,10 @@ function formatMontoLabel(monto: number): string {
   }).format(monto);
 }
 
+/**
+ * Hidrata el resultado filtrado de GET /obras con contrato, contratista y porcentajes
+ * ya cargados en ObraContext, ya que el listado paginado no incluye esos campos derivados.
+ */
 function mapBackendObraCard(
   raw: BackendObra,
   contextList: ObraPortfolioItem[]

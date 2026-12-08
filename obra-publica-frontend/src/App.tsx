@@ -37,6 +37,7 @@ const MainRouter: React.FC = () => {
     );
   }
 
+  // El Administrador no usa tablero operativo: solo accede a módulos admin-*, Mis Obras y Documentos/Cierre.
   const isAdminAllowedSection =
     section.startsWith('admin-') || section === 'mis-obras' || section === 'cierre';
 
@@ -59,6 +60,7 @@ const MainRouter: React.FC = () => {
             selectedObraId={selectedObra.id}
             onSelectObra={(obra) => {
               selectObraById(obra.id);
+              // Al seleccionar una obra, Admin entra directo a gestionar contrato, pólizas y documentos.
               setSection(user.rol === 'ADMINISTRADOR' ? 'cierre' : 'inicio');
             }}
           />

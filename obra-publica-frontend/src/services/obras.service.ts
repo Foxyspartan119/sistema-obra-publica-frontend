@@ -164,6 +164,7 @@ export interface BackendConceptoObra {
   autorizado_por_residente: boolean;
 }
 
+/** Identifica conceptos extraordinarios; usa dictamen_apu_url como respaldo si el endpoint omite la clave. */
 export function isConceptoExtraordinario(c: BackendConceptoObra): boolean {
   if (c.clave_tipo_concepto) {
     return c.clave_tipo_concepto.trim().toUpperCase() === 'EXTRAORDINARIO';
@@ -521,6 +522,7 @@ export const obrasService = {
     idObra: number,
     payload: BackendFiniquitoSolicitud
   ): Promise<BackendActaFiniquitoResumen> {
+    // skipAuthRedirect evita cerrar sesión global si falla con 401 la contraseña de confirmación SAT.
     return apiPost<BackendActaFiniquitoResumen>(
       `/obras-contratos/obras/${idObra}/finiquito`,
       payload,
@@ -652,6 +654,7 @@ export const obrasService = {
   },
 
   createConceptoExtraordinarioUpload(formData: FormData): Promise<BackendConceptoObra> {
+    // skipAuthRedirect conserva la sesión activa si el usuario equivoca su contraseña SAT (HTTP 401).
     return apiUpload<BackendConceptoObra>(
       '/obras-contratos/conceptos/extraordinarios/upload',
       formData,

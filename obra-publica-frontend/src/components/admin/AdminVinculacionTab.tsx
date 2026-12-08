@@ -185,6 +185,7 @@ export const AdminVinculacionTab: React.FC = () => {
     return grouped;
   }, [usuarios]);
 
+  // Mapea la tríada activa por obra (un titular por rol): prioriza el flag `activa` y cae a fecha_fin > hoy.
   const staffByObra = useMemo<Record<string, ObraStaffSlots>>(() => {
     const result: Record<string, ObraStaffSlots> = {};
     for (const obra of obras) {
