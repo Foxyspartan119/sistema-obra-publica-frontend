@@ -5,7 +5,10 @@ import {
   estimacionesService,
   type BackendEstimacion,
 } from '../../../services/estimaciones.service';
-import type { BackendConceptoObra } from '../../../services/obras.service';
+import {
+  isConceptoExtraordinario,
+  type BackendConceptoObra,
+} from '../../../services/obras.service';
 import type { BackendTipoEstimacion } from '../../../services/admin.service';
 import { blockNegativeKey, formatMXN } from '../../../utils/formatters';
 
@@ -142,16 +145,37 @@ export const EstimacionEditorModal: React.FC<EstimacionEditorModalProps> = ({
     editorForm.retencion_atraso,
   ]);
 
+  const selectedTipoClave = useMemo(() => {
+    const tipoIdNum = Number(editorForm.id_tipo_estimacion);
+    const match = tiposEstimacion.find((t) => t.id_tipo_estimacion === tipoIdNum);
+    return (match?.clave ?? '').trim().toUpperCase();
+  }, [tiposEstimacion, editorForm.id_tipo_estimacion]);
+
+  const conceptosElegiblesPorTipo = useMemo(() => {
+    if (selectedTipoClave === 'EXTRAORDINARIA' || selectedTipoClave === 'EXTRAORDINARIO') {
+      return conceptosObra.filter((c) => isConceptoExtraordinario(c));
+    }
+    if (selectedTipoClave === 'CANTIDADES_ADICIONALES') {
+      return conceptosObra.filter(
+        (c) => !isConceptoExtraordinario(c) && Number(c.cantidad_adicional_autorizada ?? 0) > 0
+      );
+    }
+    if (selectedTipoClave === 'ORDINARIA' || selectedTipoClave === 'ORDINARIO') {
+      return conceptosObra.filter((c) => !isConceptoExtraordinario(c));
+    }
+    return conceptosObra;
+  }, [conceptosObra, selectedTipoClave]);
+
   const filteredConceptosCatalog = useMemo(() => {
     const q = conceptSearch.trim().toLowerCase();
-    if (!q) return conceptosObra;
-    return conceptosObra.filter(
+    if (!q) return conceptosElegiblesPorTipo;
+    return conceptosElegiblesPorTipo.filter(
       (c) =>
         c.clave_concepto.toLowerCase().includes(q) ||
         c.descripcion.toLowerCase().includes(q) ||
         c.partida.toLowerCase().includes(q)
     );
-  }, [conceptosObra, conceptSearch]);
+  }, [conceptosElegiblesPorTipo, conceptSearch]);
 
   const toggleConceptSelection = (idConcepto: number) => {
     setSelectedConceptIds((prev) =>
@@ -284,7 +308,13 @@ export const EstimacionEditorModal: React.FC<EstimacionEditorModalProps> = ({
                 disabled={savingEditor}
                 onChange={(e) => {
                   setEditorForm({ ...editorForm, id_tipo_estimacion: e.target.value });
-                  setEditorFieldErrors((p) => ({ ...p, id_tipo_estimacion: '' }));
+                  setSelectedConceptIds([]);
+                  setCantidadesDraft({});
+                  setEditorFieldErrors((p) => ({
+                    ...p,
+                    id_tipo_estimacion: '',
+                    conceptos: '',
+                  }));
                 }}
                 className="w-full px-3 py-2 rounded-lg border border-line-strong bg-canvas cursor-pointer"
               >
@@ -407,15 +437,24 @@ export const EstimacionEditorModal: React.FC<EstimacionEditorModalProps> = ({
 
         {/* Buscador + selector de conceptos */}
         <div className="space-y-2.5">
-          <div className="relative max-w-md">
-            <Search className="w-4 h-4 text-fg-muted absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={conceptSearch}
-              onChange={(e) => setConceptSearch(e.target.value)}
-              placeholder="Buscar concepto por clave, descripción o partida..."
-              className="w-full pl-9 pr-3 py-2 rounded-lg border border-line-strong bg-canvas"
-            />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="relative max-w-md flex-1">
+              <Search className="w-4 h-4 text-fg-muted absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={conceptSearch}
+                onChange={(e) => setConceptSearch(e.target.value)}
+                placeholder="Buscar concepto por clave, descripción o partida..."
+                className="w-full pl-9 pr-3 py-2 rounded-lg border border-line-strong bg-canvas"
+              />
+            </div>
+            <span className="px-2.5 py-1 rounded-md bg-info-bg text-info-fg text-[10px] font-semibold">
+              {selectedTipoClave === 'EXTRAORDINARIA' || selectedTipoClave === 'EXTRAORDINARIO'
+                ? 'Solo conceptos extraordinarios (APU)'
+                : selectedTipoClave === 'CANTIDADES_ADICIONALES'
+                  ? 'Solo conceptos con cantidades adicionales autorizadas'
+                  : 'Solo conceptos ordinarios'}
+            </span>
           </div>
 
           <div className="border border-line rounded-xl overflow-hidden max-h-64 overflow-y-auto">
@@ -424,7 +463,9 @@ export const EstimacionEditorModal: React.FC<EstimacionEditorModalProps> = ({
                 <tr>
                   <th className="py-2 px-3 w-10" />
                   <th className="py-2 px-2">Clave / Concepto</th>
-                  <th className="py-2 px-2 text-right">Presup.</th>
+                  <th className="py-2 px-2 text-right">
+                    {selectedTipoClave === 'CANTIDADES_ADICIONALES' ? 'Adic. Aut.' : 'Presup.'}
+                  </th>
                   <th className="py-2 px-2 text-right">P.U.</th>
                   <th className="py-2 px-3 text-right text-accent w-36">
                     De esta estimación *
@@ -432,11 +473,26 @@ export const EstimacionEditorModal: React.FC<EstimacionEditorModalProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
-                {filteredConceptosCatalog.map((c) => {
+                {filteredConceptosCatalog.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-6 px-4 text-center text-fg-muted">
+                      {selectedTipoClave === 'EXTRAORDINARIA' || selectedTipoClave === 'EXTRAORDINARIO'
+                        ? 'No hay conceptos extraordinarios (APU) registrados en esta obra.'
+                        : selectedTipoClave === 'CANTIDADES_ADICIONALES'
+                          ? 'No hay conceptos con cantidades adicionales autorizadas por el Residente en esta obra.'
+                          : 'No hay conceptos ordinarios que coincidan con la búsqueda.'}
+                    </td>
+                  </tr>
+                ) : (
+                  filteredConceptosCatalog.map((c) => {
                   const checked = selectedConceptIds.includes(c.id_obra_concepto);
                   const maxVol =
-                    Number(c.cantidad_presupuestada) +
-                    Number(c.cantidad_adicional_autorizada);
+                    selectedTipoClave === 'CANTIDADES_ADICIONALES'
+                      ? Number(c.cantidad_adicional_autorizada)
+                      : selectedTipoClave === 'ORDINARIA' || selectedTipoClave === 'ORDINARIO'
+                        ? Number(c.cantidad_presupuestada)
+                        : Number(c.cantidad_presupuestada) +
+                          Number(c.cantidad_adicional_autorizada);
                   return (
                     <tr
                       key={c.id_obra_concepto}
@@ -482,7 +538,8 @@ export const EstimacionEditorModal: React.FC<EstimacionEditorModalProps> = ({
                       </td>
                     </tr>
                   );
-                })}
+                  })
+                )}
               </tbody>
             </table>
           </div>

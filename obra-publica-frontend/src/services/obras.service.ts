@@ -147,6 +147,7 @@ export interface BackendConceptoObra {
   id_concepto_maestro: number;
   id_obra: number;
   id_tipo_concepto: number;
+  clave_tipo_concepto?: string | null;
   id_unidad: number;
   id_subpartida: number;
   partida: string;
@@ -161,6 +162,13 @@ export interface BackendConceptoObra {
   fecha_fin_programada?: string | null;
   dictamen_apu_url?: string | null;
   autorizado_por_residente: boolean;
+}
+
+export function isConceptoExtraordinario(c: BackendConceptoObra): boolean {
+  if (c.clave_tipo_concepto) {
+    return c.clave_tipo_concepto.trim().toUpperCase() === 'EXTRAORDINARIO';
+  }
+  return Boolean(c.dictamen_apu_url);
 }
 
 export interface BackendConceptoCatalogoCreate {
@@ -632,6 +640,14 @@ export const obrasService = {
     return apiPatch<BackendConceptoObra>(
       `/obras-contratos/conceptos/${idObraConcepto}`,
       payload
+    );
+  },
+
+  deleteConceptoObra(
+    idObraConcepto: number
+  ): Promise<{ detalle: string; id_obra_concepto: number; id_obra: number; clave_concepto: string }> {
+    return apiDelete<{ detalle: string; id_obra_concepto: number; id_obra: number; clave_concepto: string }>(
+      `/obras-contratos/conceptos/${idObraConcepto}`
     );
   },
 

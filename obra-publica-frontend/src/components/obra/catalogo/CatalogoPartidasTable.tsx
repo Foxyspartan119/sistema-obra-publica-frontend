@@ -1,6 +1,9 @@
 import React from 'react';
-import { Calendar, Download, FolderOpen, Loader2, Pencil } from 'lucide-react';
-import type { BackendConceptoObra } from '../../../services/obras.service';
+import { Calendar, Download, FolderOpen, Loader2, Pencil, Trash2 } from 'lucide-react';
+import {
+  isConceptoExtraordinario,
+  type BackendConceptoObra,
+} from '../../../services/obras.service';
 import type { BackendUnidadMedida } from '../../../services/admin.service';
 import { formatMXN, getFileDisplayName } from '../../../utils/formatters';
 
@@ -19,14 +22,16 @@ interface CatalogoPartidasTableProps {
   unidadesById: Record<number, BackendUnidadMedida>;
   showActionColumn: boolean;
   downloadingApuId: number | null;
+  deletingConceptId?: number | null;
   onDownloadDictamenApu: (concepto: BackendConceptoObra) => void;
   onEditConcept: (concepto: BackendConceptoObra) => void;
+  onDeleteConcept?: (concepto: BackendConceptoObra) => void;
   onNavigateSection?: (section: string) => void;
 }
 
 /**
  * Tabla de conceptos de obra agrupados por partida, mostrando incidencia porcentual,
- * fechas programadas, descarga de dictamen APU para extraordinarios y acción de edición.
+ * fechas programadas, descarga de dictamen APU para extraordinarios y acciones de edición/borrado.
  */
 export const CatalogoPartidasTable: React.FC<CatalogoPartidasTableProps> = ({
   loading,
@@ -36,8 +41,10 @@ export const CatalogoPartidasTable: React.FC<CatalogoPartidasTableProps> = ({
   unidadesById,
   showActionColumn,
   downloadingApuId,
+  deletingConceptId = null,
   onDownloadDictamenApu,
   onEditConcept,
+  onDeleteConcept,
   onNavigateSection,
 }) => {
   return (
@@ -97,7 +104,7 @@ export const CatalogoPartidasTable: React.FC<CatalogoPartidasTableProps> = ({
                     const importe = (cantBase + cantAdic) * pu;
                     const pctConcepto =
                       totalCalculado > 0 ? (importe / totalCalculado) * 100 : 0;
-                    const isExt = Boolean(c.dictamen_apu_url || c.autorizado_por_residente);
+                    const isExt = isConceptoExtraordinario(c);
                     const unitLabel =
                       unidadesById[c.id_unidad]?.clave ?? `U#${c.id_unidad}`;
 
@@ -189,14 +196,31 @@ export const CatalogoPartidasTable: React.FC<CatalogoPartidasTableProps> = ({
 
                         {showActionColumn && (
                           <td className="py-3 px-4 text-right align-top whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={() => onEditConcept(c)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-line-strong hover:border-brand text-[11px] font-medium text-fg-soft cursor-pointer"
-                            >
-                              <Pencil className="w-3 h-3" />
-                              <span>Editar</span>
-                            </button>
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => onEditConcept(c)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-line-strong hover:border-brand text-[11px] font-medium text-fg-soft cursor-pointer"
+                              >
+                                <Pencil className="w-3 h-3" />
+                                <span>Editar</span>
+                              </button>
+                              {!isExt && onDeleteConcept && (
+                                <button
+                                  type="button"
+                                  disabled={deletingConceptId === c.id_obra_concepto}
+                                  onClick={() => onDeleteConcept(c)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-danger-line bg-danger-bg/60 hover:bg-danger-bg text-[11px] font-medium text-danger-fg cursor-pointer disabled:opacity-50"
+                                >
+                                  {deletingConceptId === c.id_obra_concepto ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <Trash2 className="w-3 h-3" />
+                                  )}
+                                  <span>Eliminar</span>
+                                </button>
+                              )}
+                            </div>
                           </td>
                         )}
                       </tr>

@@ -17,6 +17,7 @@ import {
 } from '../utils/formatters';
 import { useToast } from '../components/common/ToastProvider';
 import {
+  isConceptoExtraordinario,
   obrasService,
   type BackendConceptoMaestro,
   type BackendConceptoObra,
@@ -71,6 +72,7 @@ export const CatalogoPage: React.FC<CatalogoPageProps> = ({ onNavigateSection })
   const [unidades, setUnidades] = useState<BackendUnidadMedida[]>([]);
   const [loading, setLoading] = useState(true);
   const [downloadingApuId, setDownloadingApuId] = useState<number | null>(null);
+  const [deletingConceptId, setDeletingConceptId] = useState<number | null>(null);
 
   const [search, setSearch] = useState('');
   const [partidaFilter, setPartidaFilter] = useState<string>('TODAS');
@@ -191,7 +193,7 @@ export const CatalogoPage: React.FC<CatalogoPageProps> = ({ onNavigateSection })
   const filteredConceptos = useMemo(() => {
     const q = search.trim().toLowerCase();
     return conceptos.filter((c) => {
-      const isExt = Boolean(c.dictamen_apu_url || c.autorizado_por_residente);
+      const isExt = isConceptoExtraordinario(c);
       if (tipoFilter === 'EXTRAORDINARIO' && !isExt) return false;
       if (tipoFilter === 'ORDINARIO' && isExt) return false;
       if (partidaFilter !== 'TODAS' && c.partida !== partidaFilter) return false;
@@ -226,6 +228,32 @@ export const CatalogoPage: React.FC<CatalogoPageProps> = ({ onNavigateSection })
       return { partida, items, subtotal, incidenciaPct };
     });
   }, [filteredConceptos, totalCalculado]);
+
+  const handleDeleteConcept = async (concepto: BackendConceptoObra) => {
+    const confirmed = window.confirm(
+      `¿Eliminar el concepto ordinario "${concepto.clave_concepto}" del catálogo de esta obra?\n\nEsta acción solo desvincula el concepto de la obra (no modifica el Catálogo Maestro) y solo procede antes de la Nota #1 de Apertura.`
+    );
+    if (!confirmed) return;
+
+    setDeletingConceptId(concepto.id_obra_concepto);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      const res = await obrasService.deleteConceptoObra(concepto.id_obra_concepto);
+      setSuccessMsg(res.detalle);
+      notifySuccess('Eliminar concepto', res.detalle);
+      await loadCatalogoData();
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'No se pudo eliminar el concepto del catálogo de la obra.';
+      setErrorMsg(msg);
+      notifyError('Eliminar concepto', msg);
+    } finally {
+      setDeletingConceptId(null);
+    }
+  };
 
   const handleDownloadDictamenApu = async (concepto: BackendConceptoObra) => {
     if (!idObraNum) return;
@@ -494,12 +522,14 @@ export const CatalogoPage: React.FC<CatalogoPageProps> = ({ onNavigateSection })
         unidadesById={unidadesById}
         showActionColumn={canManageBaseConcept}
         downloadingApuId={downloadingApuId}
+        deletingConceptId={deletingConceptId}
         onDownloadDictamenApu={(c) => void handleDownloadDictamenApu(c)}
         onEditConcept={(c) => {
           setErrorMsg(null);
           setEditingConcept(c);
           setShowOrdModal(true);
         }}
+        onDeleteConcept={(c) => void handleDeleteConcept(c)}
         onNavigateSection={onNavigateSection}
       />
 
